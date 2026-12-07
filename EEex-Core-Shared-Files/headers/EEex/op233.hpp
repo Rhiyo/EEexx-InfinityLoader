@@ -122,6 +122,11 @@ namespace EEex::Op233 {
 
 		const std::uint32_t flags = pEffect->m_dWFlags;
 		const std::uint32_t index = (flags & 0xFFFFU) - FIRST_PROFICIENCY;
+		// eeexx review: returning 0 here is what the engine itself does. The
+		// replaced `ja` (index > 45) targets `xor eax, eax / ret` in v2.7.3.0, so
+		// an invalid proficiency ID keeps its native result and touches nothing.
+		// Mode 0 (set) never reaches this hook: the native JNE only branches here
+		// when the high word is nonzero; the check is purely defensive.
 		if ((flags >> 16) == 0 || index >= members.size()) {
 			return 0;
 		}
@@ -151,6 +156,13 @@ namespace EEex::Op233 {
 		pEffect->m_effectAmount2 = cached;
 		// Every link receives the delta, so each reconstruction starts correctly
 		// whether or not that driver's native code copies param3 back.
+		// eeexx review (save/load): op177/283 already copy the child's param3 back
+		// into the driver natively, so for them this is the vanilla value. For
+		// op182/183 it overwrites the driver's own param3, which neither opcode's
+		// ApplyEffect() reads (checked in v2.7.3.0). The driver is saved
+		// with this delta and firstCall == 0, so after a load the rebuilt child
+		// reads the delta back instead of losing it. Saves made before the fix
+		// hold the driver's original param3 there and behave as vanilla did.
 		forEachOwningDriver(pEffect, [&](Effect* pDriver) { pDriver->m_effectAmount2 = cached; });
 		auto& bonus = pSprite->m_bonusStats.*members[index];
 		bonus = std::bit_cast<std::int32_t>(static_cast<std::uint32_t>(bonus) + delta);

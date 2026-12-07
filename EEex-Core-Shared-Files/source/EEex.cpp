@@ -1048,6 +1048,9 @@ void EEex::DrawSlicedRectNum(lua_State* L) {
 	drawSlicedRectNum(rectNum, &bounds, alpha, &rClip);
 }
 
+// Fix: the read* helpers below now pop every value they push (error paths longjmp, so they don't matter).
+// EEex::RegisterSlicedRect() used to leave ~50 values on the stack without lua_checkstack(); a C function is
+// only guaranteed LUA_MINSTACK (20) free slots, so that could write past the end of the Lua stack.
 bool readRectTable(lua_State* L, const char* funcName, int argIndex, const char* fieldName, int tIndex, SDL_Rect& rectOut, bool allowNil = false) {
 
 	tIndex = lua_absindex(L, tIndex);
@@ -1066,6 +1069,7 @@ bool readRectTable(lua_State* L, const char* funcName, int argIndex, const char*
 		return false;
 	}
 	rectOut.x = static_cast<int>(lua_tointeger(L, -1));
+	lua_pop(L, 1);
 
 	lua_rawgeti(L, tIndex, 2);
 	if (lua_type(L, -1) != LUA_TNUMBER) {
@@ -1073,6 +1077,7 @@ bool readRectTable(lua_State* L, const char* funcName, int argIndex, const char*
 		return false;
 	}
 	rectOut.y = static_cast<int>(lua_tointeger(L, -1));
+	lua_pop(L, 1);
 
 	lua_rawgeti(L, tIndex, 3);
 	if (lua_type(L, -1) != LUA_TNUMBER) {
@@ -1080,6 +1085,7 @@ bool readRectTable(lua_State* L, const char* funcName, int argIndex, const char*
 		return false;
 	}
 	rectOut.w = static_cast<int>(lua_tointeger(L, -1));
+	lua_pop(L, 1);
 
 	lua_rawgeti(L, tIndex, 4);
 	if (lua_type(L, -1) != LUA_TNUMBER) {
@@ -1087,13 +1093,16 @@ bool readRectTable(lua_State* L, const char* funcName, int argIndex, const char*
 		return false;
 	}
 	rectOut.h = static_cast<int>(lua_tointeger(L, -1));
+	lua_pop(L, 1);
 	return true;
 }
 
 bool readTableRectTable(lua_State* L, const char* funcName, const char* fieldName, int tIndex, SDL_Rect& rectOut, bool allowNil = false) {
 	lua_pushstring(L, fieldName);
 	lua_rawget(L, tIndex);
-	return readRectTable(L, funcName, tIndex, fieldName, -1, rectOut, allowNil);
+	const bool bRead = readRectTable(L, funcName, tIndex, fieldName, -1, rectOut, allowNil);
+	lua_pop(L, 1);
+	return bRead;
 }
 
 bool readPointTable(lua_State* L, const char* funcName, int argIndex, const char* fieldName, int tIndex, SDL_Point& pointOut, bool allowNil = false) {
@@ -1114,6 +1123,7 @@ bool readPointTable(lua_State* L, const char* funcName, int argIndex, const char
 		return false;
 	}
 	pointOut.x = static_cast<int>(lua_tointeger(L, -1));
+	lua_pop(L, 1);
 
 	lua_rawgeti(L, tIndex, 2);
 	if (lua_type(L, -1) != LUA_TNUMBER) {
@@ -1121,13 +1131,16 @@ bool readPointTable(lua_State* L, const char* funcName, int argIndex, const char
 		return false;
 	}
 	pointOut.y = static_cast<int>(lua_tointeger(L, -1));
+	lua_pop(L, 1);
 	return true;
 }
 
 bool readTablePointTable(lua_State* L, const char* funcName, const char* fieldName, int tIndex, SDL_Point& pointOut, bool allowNil = false) {
 	lua_pushstring(L, fieldName);
 	lua_rawget(L, tIndex);
-	return readPointTable(L, funcName, tIndex, fieldName, -1, pointOut, allowNil);
+	const bool bRead = readPointTable(L, funcName, tIndex, fieldName, -1, pointOut, allowNil);
+	lua_pop(L, 1);
+	return bRead;
 }
 
 bool readTableStringCopy(lua_State* L, const char* funcName, const char* fieldName, int tIndex, const char*& stringOut, bool allowNil = false) {
@@ -1136,6 +1149,7 @@ bool readTableStringCopy(lua_State* L, const char* funcName, const char* fieldNa
 	lua_rawget(L, tIndex);
 
 	if (const int type = lua_type(L, -1); allowNil && type == LUA_TNIL) {
+		lua_pop(L, 1);
 		return false;
 	}
 	else if (type != LUA_TSTRING) {
@@ -1149,6 +1163,7 @@ bool readTableStringCopy(lua_State* L, const char* funcName, const char* fieldNa
 	memcpy(strCopy, str, strLen);
 
 	stringOut = strCopy;
+	lua_pop(L, 1);
 	return true;
 }
 
@@ -1158,6 +1173,7 @@ bool readTableInt(lua_State* L, const char* funcName, const char* fieldName, int
 	lua_rawget(L, tIndex);
 
 	if (const int type = lua_type(L, -1); allowNil && type == LUA_TNIL) {
+		lua_pop(L, 1);
 		return false;
 	}
 	else if (type != LUA_TNUMBER) {
@@ -1166,6 +1182,7 @@ bool readTableInt(lua_State* L, const char* funcName, const char* fieldName, int
 	}
 
 	intOut = static_cast<int>(lua_tointeger(L, -1));
+	lua_pop(L, 1);
 	return true;
 }
 
@@ -1840,7 +1857,8 @@ bool EEex::CanAttackWithLeftHand(CGameSprite* pSprite)
 
 	CItem *const pMagicWeapon = pSprite->m_equipment.m_items[34];
 
-	if (pSprite->m_equipment.m_selectedWeapon == 34 && (pMagicWeapon->GetFlagsFile() & 0x2000) != 0) // Forbid off-hand weapon (13)
+	// Fix: null-check the magic weapon slot before dereferencing it
+	if (pSprite->m_equipment.m_selectedWeapon == 34 && pMagicWeapon != nullptr && (pMagicWeapon->GetFlagsFile() & 0x2000) != 0) // Forbid off-hand weapon (13)
 	{
 		return false;
 	}
@@ -1899,8 +1917,12 @@ void EEex::GetTextWidthHeight(lua_State* L, const char* sText, const char* sFont
 
 	CResFont *const pResFont = vidFont->pRes;
 
+	// Fix: the binding always returns 2 values; returning without pushing made it hand back the caller's
+	// own trailing arguments (e.g. nPointSize / bUseFontZoom) as width / height. Report 0x0 instead.
 	if (pResFont == nullptr)
 	{
+		lua_pushinteger(L, 0);
+		lua_pushinteger(L, 0);
 		return;
 	}
 
@@ -1908,6 +1930,8 @@ void EEex::GetTextWidthHeight(lua_State* L, const char* sText, const char* sFont
 
 	if (pFont == nullptr)
 	{
+		lua_pushinteger(L, 0);
+		lua_pushinteger(L, 0);
 		return;
 	}
 
@@ -2142,7 +2166,7 @@ long EEex::MatchObject(lua_State *const L, CGameObject *const pStartObject, cons
 		return -1;
 	}
 
-	int rangeSquared;
+	int rangeSquared = 0; // Unused (but previously read uninitialised) when range == -1
 	bool bCheckLOS { (flags & EEex_MatchObjectFlags::IGNORE_LOS) == 0 };
 
 	if (range == 0)
@@ -2171,6 +2195,9 @@ long EEex::MatchObject(lua_State *const L, CGameObject *const pStartObject, cons
 				range = callerVisualRange;
 			}
 		}
+		// Fix: EEex_CheckMatch() takes `range` as a short. Values above SHRT_MAX were truncated (e.g. 65535 -> -1,
+		// silently disabling the range check; 40000 -> negative, short-circuiting every candidate). Clamp instead.
+		range = (std::min)(range, static_cast<int>(SHRT_MAX));
 		rangeSquared = square(range);
 	}
 	else
@@ -2496,14 +2523,18 @@ void EEex::DestroyAllTemplates(lua_State* L, const char* menuName) {
 
 	uiItem** pPrevItemNext = &pMenu->items;
 
-	for (uiItem* pCurItem = pMenu->items; pCurItem != nullptr; pCurItem = pCurItem->next) {
+	// Fix: read `next` before the item is freed; the old loop read pCurItem->next after
+	// Menu_Hook_FreeUITemplate() had p_free()'d it (use-after-free).
+	for (uiItem* pCurItem = pMenu->items, *pNextItem; pCurItem != nullptr; pCurItem = pNextItem) {
+
+		pNextItem = pCurItem->next;
 
 		if (pCurItem->templateName == nullptr) {
 			pPrevItemNext = &pCurItem->next;
 			continue;
 		}
 
-		*pPrevItemNext = pCurItem->next;
+		*pPrevItemNext = pNextItem;
 		EEex::Menu_Hook_FreeUITemplate(pCurItem);
 	}
 }
@@ -3242,6 +3273,10 @@ void EEex::Override_bootstrapLua() {
 
 	lua_atpanic(L, p_panic);
 
+	// Fix: a failed luaL_loadstring() / lua_pcallk() below leaves its error message on the stack
+	// (and LUA_MULTRET keeps any chunk results); restore the stack after each chunk.
+	const int top = lua_gettop(L);
+
 	int result = luaL_loadstring(L,
 R"(
 options = {};
@@ -3255,6 +3290,7 @@ end
 	if (result == 0) {
 		lua_pcallk(L, 0, -1, 0, 0, nullptr);
 	}
+	lua_settop(L, top);
 
 	lua_pushcfunction(L, p_Chitin_GetSectionCallback);
 	lua_setglobal(L, "Chitin_GetSectionCallback");
@@ -3276,6 +3312,7 @@ end
 	if (result == 0) {
 		lua_pcallk(L, 0, -1, 0, 0, nullptr);
 	}
+	lua_settop(L, top);
 
 	result = luaL_loadstring(L,
 R"(
@@ -3289,6 +3326,7 @@ end
 	if (result == 0) {
 		lua_pcallk(L, 0, -1, 0, 0, nullptr);
 	}
+	lua_settop(L, top);
 }
 
 int checkNoSavingThrowsAndEvasion(CGameEffect *const pEffect, CGameSprite *const pTarget) {
@@ -3875,6 +3913,10 @@ void __cdecl EEex::Override_uiDoFile(char* fileName) {
 
 	if (pRes != nullptr) {
 
+		// Fix: both error paths below left the error message on the Lua stack (and LUA_MULTRET keeps any values
+		// the chunk returns), leaking one slot per failed UI file. Restore the stack once the messages are used.
+		const int top = lua_gettop(L);
+
 		const char *const pResBuffer = reinterpret_cast<char*>(pRes->Demand());
 
 		if (luaL_loadbufferx(L, pResBuffer, pRes->nSize, fullFileName->m_pchData, nullptr) == LUA_OK) {
@@ -3895,6 +3937,7 @@ void __cdecl EEex::Override_uiDoFile(char* fileName) {
 			p_SDL_Log("Err: %s", pErrorMessage);
 		}
 
+		lua_settop(L, top);
 		pRes->virtual_Dump();
 	}
 
@@ -3974,6 +4017,12 @@ static void handleOp405(const int config) {
 			}
 		}
 		else if (targetConfig != config) {
+			continue;
+		}
+
+		// Fix: buttonIndex comes straight from op405 param1 and is never validated;
+		// m_buttonTypes is Array<int,12>, so an out-of-range value wrote past the array.
+		if (buttonIndex < 0 || buttonIndex > 11) {
 			continue;
 		}
 
@@ -4061,7 +4110,8 @@ void EEex::GameState_Hook_OnAfterGlobalVariablesUnmarshalled() {
 		addNextUUIDLocal(pGlobalVariables);
 	}
 	else {
-		nextUUID = (static_cast<uint64_t>(pVariable->m_dWValue) << 32) | pVariable->m_intValue;
+		// Fix: zero-extend the low word; a signed m_intValue >= 0x80000000 was sign-extended and clobbered the high word
+		nextUUID = (static_cast<uint64_t>(pVariable->m_dWValue) << 32) | static_cast<uint32_t>(pVariable->m_intValue);
 	}
 
 	STUTTER_LOG_END
@@ -5189,7 +5239,11 @@ void CGameEffectList::Override_Unmarshal(byte* pData, uint nSize, CGameSprite* p
 				})) {
 					// The Lua call returns how many effects were binary data
 					// Skipping one less because of the for loop increment
-					i += static_cast<uint>(lua_tointeger(L, -1) - 1);
+					// Fix: a return of 0 / nil / non-number made `count - 1` wrap to UINT_MAX, so the
+					// loop increment landed on the same entry again and looped forever. Always advance.
+					if (const lua_Integer nConsumed = lua_tointeger(L, -1); nConsumed > 1) {
+						i += static_cast<uint>(nConsumed - 1);
+					}
 					lua_pop(L, 1);
 				}
 				else {
@@ -5206,7 +5260,8 @@ void CGameEffectList::Override_Unmarshal(byte* pData, uint nSize, CGameSprite* p
 					if (pEffectBase->m_effectId == 187) {
 
 						if (strncmp(pEffectBase->m_scriptName.data, "EEEX_UUID", 32) == 0) {
-							exData.uuid = (static_cast<uint64_t>(pEffectBase->m_dWFlags) << 32) | pEffectBase->m_effectAmount;
+							// Fix: zero-extend the signed low word (sign extension clobbered the high word)
+							exData.uuid = (static_cast<uint64_t>(pEffectBase->m_dWFlags) << 32) | static_cast<uint32_t>(pEffectBase->m_effectAmount);
 						}
 					}
 				}

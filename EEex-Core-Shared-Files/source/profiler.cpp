@@ -140,7 +140,11 @@ static std::string formatString(const char *const format, ...)
 	while (true)
 	{
 		char *const buffer = new char[bufferSize];
-		const int ret = vsnprintf(buffer, bufferSize, format, args);
+		// EEexx: A va_list may not be reused after being passed to vsnprintf(); format from a fresh copy each attempt.
+		va_list argsCopy;
+		va_copy(argsCopy, args);
+		const int ret = vsnprintf(buffer, bufferSize, format, argsCopy);
+		va_end(argsCopy);
 
 		if (ret <= -1)
 		{

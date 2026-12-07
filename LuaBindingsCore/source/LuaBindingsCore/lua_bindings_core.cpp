@@ -162,7 +162,13 @@ int setUserDataGarbageCollectionFunctionLua(lua_State* L) {
 	// end                                //
 	////////////////////////////////////////
 
-	void *const ptr = *reinterpret_cast<void**>(lua_touserdata(L, -2));
+	// EEexx: lua_touserdata() returns nullptr when arg 1 isn't a userdata (e.g. nil); dereferencing it crashed the game
+	void *const *const pUD = reinterpret_cast<void**>(lua_touserdata(L, -2));
+	if (pUD == nullptr) {
+		FPrint("[!][LuaBindingsCore.dll] setUserDataGarbageCollectionFunctionLua() - Argument is not a userdata\n");
+		return 0;
+	}
+	void *const ptr = *pUD;
 	lua_pushstring(L, "tolua_gc");    // 3 [ ..., ud, func, "tolua_gc" ]
 	lua_rawget(L, LUA_REGISTRYINDEX); // 3 [ ..., ud, func, registry["tolua_gc"] ]
 

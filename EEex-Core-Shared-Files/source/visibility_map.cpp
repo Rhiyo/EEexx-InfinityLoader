@@ -225,7 +225,11 @@ void EEex::VisibilityMap_Hook_OnConstruct(CVisibilityMap* pThis)
 
 void EEex::VisibilityMap_Hook_OnDestruct(CVisibilityMap* pThis)
 {
-	visibilityMapExList.erase(getVisibilityMapExItr(pThis));
+	// EEexx: erase(end()) is UB; guard in case the map was constructed before the construct hook was installed.
+	if (const auto itr = getVisibilityMapExItr(pThis); itr != visibilityMapExList.end())
+	{
+		visibilityMapExList.erase(itr);
+	}
 }
 
 //////////////////////////

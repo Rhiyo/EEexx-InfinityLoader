@@ -156,7 +156,8 @@ uint CGameArea::Override_GetTintColor(CPoint* cPoint, byte listType)
 
 		nRgbBLRed   = ((nRgbBLRed   * nDayIntensity) + (nRgbNightBLRed   * nNightIntensity)) / 256;
 		nRgbBLGreen = ((nRgbBLGreen * nDayIntensity) + (nRgbNightBLGreen * nNightIntensity)) / 256;
-		nRgbBLBlue  = ((nRgbBLBlue  * nDayIntensity) + (nRgbNightBLRed   * nNightIntensity)) / 256;
+		// EEexx: Was mixing in nRgbNightBLRed (copy-paste error; every other channel pairs day/night of the same colour)
+		nRgbBLBlue  = ((nRgbBLBlue  * nDayIntensity) + (nRgbNightBLBlue  * nNightIntensity)) / 256;
 
 		nRgbBRRed   = ((nRgbBRRed   * nDayIntensity) + (nRgbNightBRRed   * nNightIntensity)) / 256;
 		nRgbBRGreen = ((nRgbBRGreen * nDayIntensity) + (nRgbNightBRGreen * nNightIntensity)) / 256;

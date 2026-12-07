@@ -96,7 +96,19 @@ void initFunctionNames()
 	for (std::string line; std::getline(inputFile, line); )
 	{
 		const size_t spaceI = line.find('\t');
-		const uintptr_t address = std::stoull(line.substr(0, spaceI), nullptr, 16);
+
+		// EEexx: std::stoull() throws on an empty / malformed line (e.g. a trailing blank line), which would crash
+		// the game during startup; skip such lines instead.
+		uintptr_t address;
+		try
+		{
+			address = std::stoull(line.substr(0, spaceI), nullptr, 16);
+		}
+		catch (const std::exception&)
+		{
+			continue;
+		}
+
 		addressToName.emplace_back(address, line.substr(spaceI + 1));
 	}
 

@@ -30,6 +30,9 @@ void ImRollingLineGraph<YType>::Plot(const std::string& sLineName, TimeType nTim
 template<typename YType>
 void ImRollingLineGraph<YType>::Lock(TimeType nTime)
 {
+	// EEexx: GetMaxYValue() reads the multiset that Plot() mutates from the game thread; take the mutex.
+	std::scoped_lock lock(m);
+
 	nLockedTime = nTime;
 	nLockedMaxYValue = GetMaxYValue();
 	bTimeLocked = true;
@@ -38,6 +41,7 @@ void ImRollingLineGraph<YType>::Lock(TimeType nTime)
 template<typename YType>
 void ImRollingLineGraph<YType>::Unlock()
 {
+	std::scoped_lock lock(m);
 	bTimeLocked = false;
 }
 

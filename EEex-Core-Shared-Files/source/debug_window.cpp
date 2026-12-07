@@ -1,4 +1,6 @@
 
+#include <atomic>
+
 #include <d3d9.h>
 
 #include "imgui.h"
@@ -51,6 +53,9 @@ static UINT g_ResizeWidth = 0;
 static UINT g_ResizeHeight = 0;
 static D3DPRESENT_PARAMETERS g_d3dpp = {};
 static HWND g_WindowHandle = NULL;
+// EEexx: Guards against starting a second debug-window thread while one is still running (ImGui/ImPlot contexts
+// and the DX9 globals above are process-wide, so two concurrent threads would corrupt each other).
+static std::atomic<bool> g_bDebugWindowThreadRunning { false };
 
 //////////////////////
 // Helper Functions //
@@ -255,6 +260,12 @@ static DWORD runDebugWindow()
 	if (!createDeviceD3D(g_WindowHandle))
 	{
 		cleanupDeviceD3D();
+		// EEexx: Destroy the window on failure; previously it leaked and IsDebugWindowOpen() stayed true forever.
+		if (g_WindowHandle != NULL)
+		{
+			DestroyWindow(g_WindowHandle);
+			g_WindowHandle = NULL;
+		}
 		UnregisterClassW(wc.lpszClassName, wc.hInstance);
 		return 1;
 	}
@@ -447,12 +458,29 @@ static DWORD runDebugWindow()
 
 static DWORD WINAPI debugWindowThread(LPVOID lpParam)
 {
-	return runDebugWindow();
+	const DWORD result = runDebugWindow();
+	g_bDebugWindowThreadRunning = false;
+	return result;
 }
 
 void CreateDebugWindow()
 {
-	CreateThread(nullptr, 0, debugWindowThread, nullptr, 0, nullptr);
+	// EEexx: Only one debug-window thread at a time (g_WindowHandle is set asynchronously, so IsDebugWindowOpen()
+	// alone can't prevent a double start), and close the thread handle instead of leaking it.
+	if (g_bDebugWindowThreadRunning.exchange(true))
+	{
+		return;
+	}
+
+	const HANDLE hThread = CreateThread(nullptr, 0, debugWindowThread, nullptr, 0, nullptr);
+
+	if (hThread == NULL)
+	{
+		g_bDebugWindowThreadRunning = false;
+		return;
+	}
+
+	CloseHandle(hThread);
 }
 
 bool IsDebugWindowOpen()

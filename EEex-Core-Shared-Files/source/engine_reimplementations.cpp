@@ -163,7 +163,7 @@ void CAIGroup::Override_GroupSetTarget(CPoint target, int additive, ushort forma
 			{
 				if (pSpriteArea == nullptr)
 				{
-					this->AddToSearch(pSearchMap);
+					// EEexx: Don't AddToSearch() here, the post-loop cleanup below already does (was re-added twice)
 					break;
 				}
 
@@ -172,7 +172,7 @@ void CAIGroup::Override_GroupSetTarget(CPoint target, int additive, ushort forma
 				CPoint curTargetPointGridAdjusted { curTargetPointGrid.x, curTargetPointGrid.y };
 				if (!pSpriteArea->AdjustTarget(spritePosGrid, &curTargetPointGridAdjusted, spritePersonalSpace, 10))
 				{
-					this->AddToSearch(pSearchMap);
+					// EEexx: Don't AddToSearch() here, the post-loop cleanup below already does (was re-added twice)
 					break;
 				}
 

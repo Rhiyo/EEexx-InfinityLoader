@@ -22,9 +22,10 @@ class ImRollingLineGraph
 		YType nYValue;
 	};
 
-	TimeType nLockedTime;
-	bool bTimeLocked;
-	YType nLockedMaxYValue;
+	// EEexx: Initialised (were only implicitly zeroed because current instances are globals)
+	TimeType nLockedTime {};
+	bool bTimeLocked = false;
+	YType nLockedMaxYValue {};
 
 	std::string sTitle;
 	std::string sTitleXAxis;

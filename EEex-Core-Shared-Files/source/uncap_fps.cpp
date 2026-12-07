@@ -904,8 +904,10 @@ static bool isBackgrounded()
 {
 	SDL_Window *const pWindow = (*p_g_pBaldurChitin)->cVideo.pCurrentMode->m_pWindow;
 	const unsigned int nFlags = static_cast<unsigned int>(p_SDL_GetWindowFlags(pWindow));
-	return (nFlags & (SDL_WindowFlags::SDL_WINDOW_MINIMIZED | SDL_WindowFlags::SDL_WINDOW_HIDDEN)) != 0
-		|| (nFlags & SDL_WindowFlags::SDL_WINDOW_INPUT_FOCUS) == 0;
+	constexpr unsigned int nNotVisible = static_cast<unsigned int>(SDL_WindowFlags::SDL_WINDOW_MINIMIZED)
+		| static_cast<unsigned int>(SDL_WindowFlags::SDL_WINDOW_HIDDEN);
+	constexpr unsigned int nInputFocus = static_cast<unsigned int>(SDL_WindowFlags::SDL_WINDOW_INPUT_FOCUS);
+	return (nFlags & nNotVisible) != 0 || (nFlags & nInputFocus) == 0;
 }
 
 // Render rate while the game is in the background: the engine's own logic rate, so an alt-tabbed or minimised

@@ -1,0 +1,40 @@
+name: FramePacer tests
+
+on:
+  push:
+    paths:
+      - 'EEex-Core-Shared-Files/headers/EEex/averages.hpp'
+      - 'EEex-Core-Shared-Files/headers/EEex/frame_pacer.hpp'
+      - 'EEex-Core-Shared-Files/headers/EEex/time_type.hpp'
+      - 'EEex-Core-Shared-Files/source/frame_pacer.cpp'
+      - 'EEex-Core-Shared-Files/tests/**'
+      - '.github/workflows/frame-pacer-tests.yml'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run (g++)
+        if: runner.os == 'Linux'
+        working-directory: EEex-Core-Shared-Files
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I headers/EEex tests/frame_pacer_test.cpp source/frame_pacer.cpp -o frame_pacer_test
+          ./frame_pacer_test
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - name: Build and run (MSVC)
+        if: runner.os == 'Windows'
+        working-directory: EEex-Core-Shared-Files
+        shell: cmd
+        run: |
+          cl /nologo /std:c++20 /EHsc /O2 /W4 /WX /I headers\EEex tests\frame_pacer_test.cpp source\frame_pacer.cpp /Fe:frame_pacer_test.exe
+          frame_pacer_test.exe

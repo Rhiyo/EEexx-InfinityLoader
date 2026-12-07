@@ -114,6 +114,9 @@
     <ClCompile Include="..\EEex-Core-Shared-Files\source\time_util.cpp">
       <Filter>Source Files\EEex-Core-Shared-Files</Filter>
     </ClCompile>
+    <ClCompile Include="..\EEex-Core-Shared-Files\source\frame_pacer.cpp">
+      <Filter>Source Files\EEex-Core-Shared-Files</Filter>
+    </ClCompile>
     <ClCompile Include="..\EEex-Core-Shared-Files\source\uncap_fps.cpp">
       <Filter>Source Files\EEex-Core-Shared-Files</Filter>
     </ClCompile>
@@ -228,6 +231,15 @@
       <Filter>Header Files\EEex-Core-Shared-Files\EEex</Filter>
     </ClInclude>
     <ClInclude Include="..\EEex-Core-Shared-Files\headers\EEex\time_util.hpp">
+      <Filter>Header Files\EEex-Core-Shared-Files\EEex</Filter>
+    </ClInclude>
+    <ClInclude Include="..\EEex-Core-Shared-Files\headers\EEex\time_type.hpp">
+      <Filter>Header Files\EEex-Core-Shared-Files\EEex</Filter>
+    </ClInclude>
+    <ClInclude Include="..\EEex-Core-Shared-Files\headers\EEex\averages.hpp">
+      <Filter>Header Files\EEex-Core-Shared-Files\EEex</Filter>
+    </ClInclude>
+    <ClInclude Include="..\EEex-Core-Shared-Files\headers\EEex\frame_pacer.hpp">
       <Filter>Header Files\EEex-Core-Shared-Files\EEex</Filter>
     </ClInclude>
     <ClInclude Include="..\EEex-Core-Shared-Files\headers\EEex\uncap_fps.hpp">

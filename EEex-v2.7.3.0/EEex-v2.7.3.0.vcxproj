@@ -26,6 +26,9 @@
     <ClInclude Include="..\EEex-Core-Shared-Files\headers\EEex\profiler.hpp" />
     <ClInclude Include="..\EEex-Core-Shared-Files\headers\EEex\script_folder.hpp" />
     <ClInclude Include="..\EEex-Core-Shared-Files\headers\EEex\time_util.hpp" />
+    <ClInclude Include="..\EEex-Core-Shared-Files\headers\EEex\time_type.hpp" />
+    <ClInclude Include="..\EEex-Core-Shared-Files\headers\EEex\averages.hpp" />
+    <ClInclude Include="..\EEex-Core-Shared-Files\headers\EEex\frame_pacer.hpp" />
     <ClInclude Include="..\EEex-Core-Shared-Files\headers\EEex\uncap_fps.hpp" />
     <ClInclude Include="..\EEex-Core-Shared-Files\headers\EEex\util.hpp" />
     <ClInclude Include="..\EEex-Core-Shared-Files\headers\EEex_external\gl\eglew.h" />
@@ -66,6 +69,7 @@
     <ClCompile Include="..\EEex-Core-Shared-Files\source\profiler.cpp" />
     <ClCompile Include="..\EEex-Core-Shared-Files\source\script_folder.cpp" />
     <ClCompile Include="..\EEex-Core-Shared-Files\source\time_util.cpp" />
+    <ClCompile Include="..\EEex-Core-Shared-Files\source\frame_pacer.cpp" />
     <ClCompile Include="..\EEex-Core-Shared-Files\source\uncap_fps.cpp" />
     <ClCompile Include="..\EEex-Core-Shared-Files\source\util.cpp" />
     <ClCompile Include="..\EEex-Core-Shared-Files\source\visibility_map.cpp" />

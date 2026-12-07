@@ -1,11 +1,11 @@
 
 #include <algorithm>
-#include <deque>
-#include <type_traits>
 
+#include "averages.hpp"
 #include "coordinate_util.hpp"
 #include "debug_window.hpp"
 #include "EEex.h"
+#include "frame_pacer.hpp"
 #include "lua_util.hpp"
 #include "menu_util.hpp"
 #include "time_util.hpp"
@@ -60,175 +60,11 @@ struct ExpScrollResult
 	int nStepCount;
 };
 
-////////////////////
-// RollingAverage //
-////////////////////
-
-template<typename T>
-class RollingAverage
-{
-	struct Entry
-	{
-		const TimeType timestamp;
-		const T value;
-
-		Entry(TimeType timestamp, T value) : timestamp(timestamp), value(value) {}
-	};
-
-	const TimeType timeWindow;
-
-	T currentAverage = 0;
-	std::deque<Entry> queue{};
-	// Running total of queue values, so recalculate() doesn't re-sum the whole window on every frame
-	std::conditional_t<std::is_floating_point_v<T>, double, long long> runningSum = 0;
-
-public:
-	RollingAverage(TimeType timeWindow);
-	T get();
-	T getLast();
-	void push(TimeType currentTime, T value);
-	void recalculate(TimeType currentTime);
-};
-
-template<typename T>
-RollingAverage<T>::RollingAverage(TimeType timeWindow) : timeWindow(timeWindow) {}
-
-template<typename T>
-T RollingAverage<T>::get()
-{
-	return currentAverage;
-}
-
-template<typename T>
-T RollingAverage<T>::getLast()
-{
-	return queue.back().value;
-}
-
-template<typename T>
-void RollingAverage<T>::push(TimeType currentTime, T value)
-{
-	queue.emplace_back(currentTime, value);
-	runningSum += value;
-}
-
-template<typename T>
-void RollingAverage<T>::recalculate(TimeType currentTime)
-{
-	const TimeType dropTime = currentTime - this->timeWindow;
-
-	while (!queue.empty() && queue.front().timestamp < dropTime)
-	{
-		runningSum -= queue.front().value;
-		queue.pop_front();
-	}
-
-	if (queue.empty())
-	{
-		runningSum = 0;
-		currentAverage = 0;
-		return;
-	}
-
-	currentAverage = static_cast<T>(runningSum / static_cast<decltype(runningSum)>(queue.size()));
-}
-
-//////////////////////////////
-// ExponentialMovingAverage //
-//////////////////////////////
-
-template<typename T>
-class ExponentialMovingAverage
-{
-	double alpha = 0.15;
-	double currentAverage = 0.0;
-	bool initialized = false;
-
-public:
-
-	// alpha:
-	//   0.0 = no response
-	//   1.0 = instant response
-	//
-	// Recommended:
-	//   0.10 - very smooth
-	//   0.15 - good default
-	//   0.20 - more reactive
-	ExponentialMovingAverage(double alpha = 0.15);
-
-	T update(T sample);
-	T get() const;
-	bool isInitialized() const;
-	void Reset();
-	void Reset(T value);
-	void setAlpha(double alpha);
-	double getAlpha() const;
-};
-
-template<typename T>
-ExponentialMovingAverage<T>::ExponentialMovingAverage(double alpha)
-	: alpha(std::clamp(alpha, 0.0, 1.0))
-{}
-
-template<typename T>
-T ExponentialMovingAverage<T>::update(T sample)
-{
-	if (!initialized)
-	{
-		currentAverage = static_cast<double>(sample);
-		initialized = true;
-	}
-	else
-	{
-		currentAverage += alpha * (static_cast<double>(sample) - currentAverage);
-	}
-
-	return static_cast<T>(currentAverage);
-}
-
-template<typename T>
-T ExponentialMovingAverage<T>::get() const
-{
-	return static_cast<T>(currentAverage);
-}
-
-template<typename T>
-bool ExponentialMovingAverage<T>::isInitialized() const
-{
-	return initialized;
-}
-
-template<typename T>
-void ExponentialMovingAverage<T>::Reset()
-{
-	initialized = false;
-	currentAverage = 0.0;
-}
-
-template<typename T>
-void ExponentialMovingAverage<T>::Reset(T value)
-{
-	initialized = true;
-	currentAverage = static_cast<double>(value);
-}
-
-template<typename T>
-void ExponentialMovingAverage<T>::setAlpha(double alpha)
-{
-	this->alpha = std::clamp(alpha, 0.0, 1.0);
-}
-
-template<typename T>
-double ExponentialMovingAverage<T>::getAlpha() const
-{
-	return alpha;
-}
-
 //---------------------------//
 //          Globals          //
 //---------------------------//
 
-ExponentialMovingAverage<TimeType> averageFlipTime{};
+FramePacer framePacer{};
 RollingAverage<int> averageSyncUpdateDelta { 1000000 };
 bool bAutoScrollFirstTick = false;
 ExMenuStateOverrides beforeWorldScreenDeactivatedMenuStates{};
@@ -248,8 +84,6 @@ TimeType nScreenShakeNextMagnitudeLockChange = 0;
 TimeType nScreenShakeNextUpdateTime = 0;
 int nScreenShakeSavedX = 0;
 int nScreenShakeSavedY = 0;
-TimeType nTargetNextFlipCallStartTime = 0;
-TimeType nTargetNextFullTickStartTime = 0;
 TimeType nTooltipEnableTime = 0;
 TimeType nTransitionEndTime = 0;
 TimeType nTransitionStartTime = 0;
@@ -889,14 +723,8 @@ static int getWindowRefreshRate()
 	CBaldurChitin *const pChitin = *p_g_pBaldurChitin;
 	SDL_Window *const pWindow = pChitin->cVideo.pCurrentMode->m_pWindow;
 	SDL_VideoDisplay *const pVideoDisplay = p_SDL_GetDisplayForWindow(pWindow);
-
-	// Windows (and Wine) may report 0 or 1 Hz to mean "hardware default"; that would divide by zero or pace at 1 FPS
-	if (pVideoDisplay == nullptr || pVideoDisplay->current_mode.refresh_rate < 24)
-	{
-		return 60;
-	}
-
-	return pVideoDisplay->current_mode.refresh_rate;
+	// Invalid values (0 / 1 Hz for "hardware default") are handled by FramePacer::ValidRefreshRate()
+	return pVideoDisplay != nullptr ? pVideoDisplay->current_mode.refresh_rate : 0;
 }
 
 // Minimised, hidden or without keyboard focus (alt-tabbed)
@@ -910,14 +738,36 @@ static bool isBackgrounded()
 	return (nFlags & nNotVisible) != 0 || (nFlags & nInputFocus) == 0;
 }
 
-// Render rate while the game is in the background: the engine's own logic rate, so an alt-tabbed or minimised
-// game doesn't keep the CPU and GPU busy at the full refresh rate (Bubb13/EEex#124)
-constexpr int BACKGROUND_FPS_LIMIT = 30;
+
 
 static bool isFullscreen()
 {
 	SDL_Window *const pWindow = (*p_g_pBaldurChitin)->cVideo.pCurrentMode->m_pWindow;
 	return (p_SDL_GetWindowFlags(pWindow) & (SDL_WindowFlags::SDL_WINDOW_FULLSCREEN | SDL_WindowFlags::SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0;
+}
+
+/////////////////////
+// Pacer interface //
+/////////////////////
+
+static FramePacer::Display currentDisplay()
+{
+	FramePacer::Display display{};
+	display.bVSync = bVSyncEnabled;
+	display.nRefreshRateHz = getWindowRefreshRate();
+	display.bFullscreen = isFullscreen();
+	display.bBackgrounded = isBackgrounded();
+	return display;
+}
+
+static FramePacer::Options currentOptions()
+{
+	FramePacer::Options options{};
+	options.bFPSLimitEnabled = EEex::UncapFPS_FPSLimitEnabled;
+	options.nFPSLimit = EEex::UncapFPS_FPSLimit;
+	options.bFullscreenVRR = EEex::UncapFPS_FullscreenVRR;
+	options.nBusyWaitThresholdMs = EEex::UncapFPS_BusyWaitThreshold;
+	return options;
 }
 
 ///////////////////
@@ -955,8 +805,8 @@ void EEex::SetUncapFPSEnabled(bool bEnabled)
 
 	if (bEnabled)
 	{
-		// Don't run all the logic ticks "missed" while uncapping was off back to back
-		nTargetNextFullTickStartTime = getTime();
+		// Start a fresh schedule rather than catching up on everything since uncapping was last on
+		framePacer.Reset(getTime());
 	}
 }
 
@@ -1331,23 +1181,6 @@ static void trackSyncUpdateDelta(TimeType nStartTime)
 	averageSyncUpdateDelta.recalculate(nStartTime);
 }
 
-static void scheduleFullTick(const TimeType nEndTime, const TimeType nLateBy)
-{
-	const TimeType nIdealFrameInterval = 1000000 / *CChitin::p_TIMER_UPDATES_PER_SECOND;
-
-	// After a long stall (area load, save, window drag) don't fast-forward through every missed tick back to back,
-	// which makes creatures jump ahead; resynchronise instead. Small lateness is still caught up gradually.
-	constexpr TimeType MAX_CATCH_UP_TICKS = 3;
-
-	if (nLateBy > nIdealFrameInterval * MAX_CATCH_UP_TICKS)
-	{
-		nTargetNextFullTickStartTime += nLateBy + nIdealFrameInterval;
-		return;
-	}
-
-	nTargetNextFullTickStartTime += nIdealFrameInterval + (nLateBy / 10);
-}
-
 static void doSyncUpdate(CChitin *const pChitin, lua_State *const L)
 {
 	nNumRendersNeededBeforeFlip = (std::max)(1, nNumRendersNeededBeforeFlip);
@@ -1414,43 +1247,11 @@ static void flip(CChitin *const pChitin)
 		rollingTimeBetweenFlipEnds.Plot("Time Between Flip Ends", nFlipEndTime, nTimeBetweenFlipEnds);
 	}
 
-	const TimeType nFlipTimeTaken = nFlipEndTime - nFlipStartTime;
-	averageFlipTime.update(nFlipTimeTaken);
+	framePacer.OnFlipped(nFlipStartTime, nFlipEndTime, currentDisplay(), currentOptions());
 
 	if (IsDebugWindowOpen())
 	{
-		rollingFlipTime.Plot("Flip Time", nFlipEndTime, nFlipTimeTaken);
-	}
-
-	// 0 = unlimited
-	TimeType nTargetFlipHz = 0;
-
-	if (bVSyncEnabled)
-	{
-		const int nWindowRefreshRate = getWindowRefreshRate();
-		const bool bIsFullscreen = isFullscreen();
-		const int nVSyncMaxHz = EEex::UncapFPS_FullscreenVRR && bIsFullscreen ? nWindowRefreshRate - 3 : nWindowRefreshRate;
-
-		nTargetFlipHz = EEex::UncapFPS_FPSLimitEnabled ? (std::min)(EEex::UncapFPS_FPSLimit, nVSyncMaxHz) : nVSyncMaxHz;
-	}
-	else if (EEex::UncapFPS_FPSLimitEnabled)
-	{
-		nTargetFlipHz = EEex::UncapFPS_FPSLimit;
-	}
-
-	if (isBackgrounded())
-	{
-		nTargetFlipHz = nTargetFlipHz == 0 ? BACKGROUND_FPS_LIMIT : (std::min)(nTargetFlipHz, static_cast<TimeType>(BACKGROUND_FPS_LIMIT));
-	}
-
-	if (nTargetFlipHz > 0)
-	{
-		const TimeType nTargetNextFlipCallEndTime = nFlipEndTime + (1000000 / nTargetFlipHz);
-		nTargetNextFlipCallStartTime = nTargetNextFlipCallEndTime - averageFlipTime.get();
-	}
-	else
-	{
-		nTargetNextFlipCallStartTime = nFlipEndTime;
+		rollingFlipTime.Plot("Flip Time", nFlipEndTime, nFlipEndTime - nFlipStartTime);
 	}
 }
 
@@ -1543,7 +1344,7 @@ void CChitin::Override_Update()
 	const bool bManualFrameControl = this->m_bManualFrameControl;
 	bool bFlipped = false;
 
-	if (bUncapFPSEnabled && getTime() >= nTargetNextFlipCallStartTime && !bManualFrameControl)
+	if (bUncapFPSEnabled && framePacer.IsFlipDue(getTime()) && !bManualFrameControl)
 	{
 		flip(this);
 		bFlipped = true;
@@ -1604,16 +1405,21 @@ void CChitin::Override_Update()
 
 	// Patch: Run "full ticks" at 30tps like normal, and (if uncapped) run in-between "light" ticks that only render the game
 	// |
-	if (!bUncapFPSEnabled || nStartTime >= nTargetNextFullTickStartTime || bManualFrameControl)
+	if (!bUncapFPSEnabled || framePacer.IsLogicTickDue(nStartTime) || bManualFrameControl)
 	{
 		if (IsDebugWindowOpen())
 		{
 			rollingTimeBetweenFullUpdates.Plot("Time Between Full Updates", nStartTime, nStartTime - nLastFullTickStartTime);
 			rollingFullUpdatePhase.Plot("Full Update Phase", nStartTime, nStartTime - nLastFlipEndTime);
-			rollingFullUpdateLateBy.Plot("Full Update Late By", nStartTime, nStartTime - nTargetNextFullTickStartTime);
+			rollingFullUpdateLateBy.Plot("Full Update Late By", nStartTime, framePacer.LogicTickLateBy(nStartTime));
 		}
 
 		nLastFullTickStartTime = nStartTime;
+
+		if (bUncapFPSEnabled)
+		{
+			framePacer.OnLogicTickStarted(nStartTime, *CChitin::p_TIMER_UPDATES_PER_SECOND);
+		}
 
 		trackSyncUpdateDelta(nStartTime);
 		bFullTick = true;
@@ -1721,13 +1527,6 @@ void CChitin::Override_Update()
 				p_SDL_Delay(nTargetMilliseconds - this->m_nFullFrameTimer);
 			}
 		}
-		else
-		{
-			const TimeType nEndTime = getTime();
-			const TimeType nLateBy = nStartTime - nTargetNextFullTickStartTime;
-
-			scheduleFullTick(nEndTime, nLateBy);
-		}
 
 		/////////////////////
 		// Log frame times //
@@ -1766,14 +1565,13 @@ void CChitin::Override_Update()
 
 	// Patch: If uncapped, sleep for a small amount so the main update loop doesn't hog the CPU
 	// |
-	if (bUncapFPSEnabled && EEex::UncapFPS_BusyWaitThreshold != 0 && !this->m_bManualFrameControl)
+	if (bUncapFPSEnabled && !this->m_bManualFrameControl)
 	{
-		const TimeType nNextTick = (std::min)(nTargetNextFullTickStartTime, nTargetNextFlipCallStartTime);
-		const TimeType nDelayMilliseconds = (nNextTick - getTime()) / 1000;
+		const TimeType nSleepMicroseconds = framePacer.SleepBudget(getTime(), currentOptions());
 
-		if (nDelayMilliseconds >= EEex::UncapFPS_BusyWaitThreshold)
+		if (nSleepMicroseconds > 0)
 		{
-			p_SDL_Delay(static_cast<uint>(nDelayMilliseconds - EEex::UncapFPS_BusyWaitThreshold));
+			sleepMicroseconds(nSleepMicroseconds);
 		}
 	}
 }
@@ -3283,7 +3081,7 @@ void initUncapFPS()
 	nLastFullTickStartTime = initTime;
 	nLastScrollTime = initTime;
 	nLastSyncUpdateTime = initTime;
-	nTargetNextFullTickStartTime = initTime;
+	framePacer.Reset(initTime);
 
 	EEex::UncapFPS_LuaGCSteps = 50;
 }

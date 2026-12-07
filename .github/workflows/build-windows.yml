@@ -40,7 +40,7 @@ jobs:
           & $vswhere -all -products * -format json | ConvertFrom-Json | ForEach-Object { "Found: $($_.displayName) $($_.installationVersion)" }
           $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           "path=$vsPath" >> $env:GITHUB_OUTPUT
-          $toolsets = Get-ChildItem "$vsPath\MSBuild\Microsoft\VC\*\Platforms\x64\PlatformToolsets" -Directory | Select-Object -ExpandProperty Name | Sort-Object -Unique
+          $toolsets = Get-ChildItem -Path "$vsPath\MSBuild\Microsoft\VC\*\Platforms\x64\PlatformToolsets\*" -Directory | Select-Object -ExpandProperty Name | Sort-Object -Unique
           "Toolsets: $($toolsets -join ', ')"
           # The projects ask for v145 (VS 2026). Use the newest MSVC toolset this runner has if v145 isn't there.
           $msvc = $toolsets | Where-Object { $_ -match '^v1\d\d$' } | Sort-Object -Descending | Select-Object -First 1

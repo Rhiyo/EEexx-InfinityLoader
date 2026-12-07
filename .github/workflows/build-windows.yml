@@ -1,0 +1,108 @@
+name: Build (Windows, MSBuild)
+
+# Builds the solution on GitHub's Windows runner, which comes with Visual Studio installed.
+#
+# EEex.dll and LuaBindings need the legacy D3DX9 headers. They come from Microsoft's NuGet package
+# Microsoft.DXSDK.D3DX, which requires accepting its licence, so that part only runs when you tick the box
+# when starting the workflow (Actions > Build (Windows, MSBuild) > Run workflow). Without it, everything that
+# doesn't need D3DX is built: InfinityLoader.exe, the loader DLLs, LuaProvider, LuaJIT and version.dll.
+
+on:
+  workflow_dispatch:
+    inputs:
+      accept_d3dx_license:
+        description: >-
+          I accept the licence of the Microsoft.DXSDK.D3DX NuGet package
+          (https://www.nuget.org/packages/Microsoft.DXSDK.D3DX/9.29.952.8/license); build EEex.dll and LuaBindings too
+        type: boolean
+        default: false
+  push:
+    branches: [eeexx]
+    paths-ignore: ['**.md']
+
+permissions:
+  contents: read
+
+env:
+  D3DX_VERSION: 9.29.952.8
+
+jobs:
+  build:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find Visual Studio and toolsets
+        id: vs
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          & $vswhere -all -products * -format json | ConvertFrom-Json | ForEach-Object { "Found: $($_.displayName) $($_.installationVersion)" }
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          "path=$vsPath" >> $env:GITHUB_OUTPUT
+          $toolsets = Get-ChildItem "$vsPath\MSBuild\Microsoft\VC\*\Platforms\x64\PlatformToolsets" -Directory | Select-Object -ExpandProperty Name | Sort-Object -Unique
+          "Toolsets: $($toolsets -join ', ')"
+          # The projects ask for v145 (VS 2026). Use the newest MSVC toolset this runner has if v145 isn't there.
+          $msvc = $toolsets | Where-Object { $_ -match '^v1\d\d$' } | Sort-Object -Descending | Select-Object -First 1
+          "msvc=$msvc" >> $env:GITHUB_OUTPUT
+          if (-not ($toolsets -contains 'ClangCL')) { throw "ClangCL toolset (C++ Clang tools for Windows) is missing on this runner" }
+
+      - name: Use available MSVC toolset
+        if: steps.vs.outputs.msvc != 'v145'
+        shell: pwsh
+        run: |
+          $to = '${{ steps.vs.outputs.msvc }}'
+          Write-Output "v145 not installed; building with $to"
+          Get-ChildItem -Recurse -Filter *.vcxproj | ForEach-Object {
+            (Get-Content $_.FullName -Raw) -replace '<PlatformToolset>v145</PlatformToolset>', "<PlatformToolset>$to</PlatformToolset>" |
+              Set-Content $_.FullName -NoNewline
+          }
+
+      - name: D3DX9 headers (licence accepted by the person running the workflow)
+        if: inputs.accept_d3dx_license
+        shell: pwsh
+        run: |
+          nuget install Microsoft.DXSDK.D3DX -Version $env:D3DX_VERSION -OutputDirectory "$env:RUNNER_TEMP\nuget" -NonInteractive
+          $pkg = "$env:RUNNER_TEMP\nuget\Microsoft.DXSDK.D3DX.$env:D3DX_VERSION"
+          # The projects reference the June 2010 DirectX SDK's include folder directly
+          $sdk = "${env:ProgramFiles(x86)}\Microsoft DirectX SDK (June 2010)"
+          New-Item -ItemType Directory -Force "$sdk\Include", "$sdk\Lib\x64" | Out-Null
+          Copy-Item "$pkg\build\native\include\*" "$sdk\Include" -Recurse -Force
+          Copy-Item "$pkg\build\native\release\lib\x64\*" "$sdk\Lib\x64" -Recurse -Force
+          Get-ChildItem "$sdk\Include" | Select-Object -First 10 Name
+
+      - name: Build LuaJIT
+        shell: cmd
+        run: |
+          call "${{ steps.vs.outputs.path }}\VC\Auxiliary\Build\vcvars64.bat"
+          cd LuaJIT\src
+          call msvcbuild.bat
+          if errorlevel 1 exit /b 1
+          mkdir ..\..\x64\Release\LuaJITProvider
+          copy lua51.dll ..\..\x64\Release\LuaJITProvider\
+          copy lua51.lib ..\..\x64\Release\LuaJITProvider\
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Build
+        shell: pwsh
+        run: |
+          $targets = if ('${{ inputs.accept_d3dx_license }}' -eq 'true') { 'Build' } else {
+            'InfinityLoaderCommon;InfinityLoaderUtil;LuaProvider52;LuaJITProvider;LuaBindingsCore;InfinityLoaderDLL;InfinityLoader;InfinityLoaderProxy'
+          }
+          Write-Output "Targets: $targets"
+          msbuild InfinityLoader.sln "/t:$targets" /p:Configuration=Release /p:Platform=x64 /m /v:minimal /nologo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: List outputs
+        shell: pwsh
+        run: Get-ChildItem x64\Release -Recurse -Include *.dll,*.exe | ForEach-Object { "{0,10}  {1}" -f $_.Length, $_.FullName.Substring($PWD.Path.Length + 1) }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eeexx-x64-release
+          path: |
+            x64/Release/**/*.dll
+            x64/Release/**/*.exe
+            x64/Release/**/*.pdb
+          if-no-files-found: error

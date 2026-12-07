@@ -206,6 +206,8 @@ static void exportPatterns() {
 	exportPattern(TEXT("EEex::Fix_Original_CheckItemUsable"), &EEex::Fix_Original_CheckItemUsable);
 	exportPattern(TEXT("EEex::Fix_Hook_CheckItemUsable"), EEex::Fix_Hook_CheckItemUsable);
 	exportPattern(TEXT("EEex::Fix_Hook_HandleMiddleMouseDrag"), EEex::Fix_Hook_HandleMiddleMouseDrag);
+	exportPattern(TEXT("EEex::Fix_Hook_Op233_ApplyIncrement"), EEex::Fix_Hook_Op233_ApplyIncrement);
+	exportPattern(TEXT("EEex::Fix_Hook_Op233_ApplyDrivenEffect"), EEex::Fix_Hook_Op233_ApplyDrivenEffect);
 	exportPattern(TEXT("EEex::Fix_Hook_ImplementWSPECIALSpeedColumn"), EEex::Fix_Hook_ImplementWSPECIALSpeedColumn);
 	exportPattern(TEXT("EEex::Fix_Hook_ItemUsabilityBarbarianClassAllowed"), EEex::Fix_Hook_ItemUsabilityBarbarianClassAllowed);
 	exportPattern(TEXT("EEex::Fix_Hook_ItemUsabilityAppendMageMulticlass"), EEex::Fix_Hook_ItemUsabilityAppendMageMulticlass);

@@ -185,6 +185,8 @@ namespace EEex {
 
 	int Fix_Hook_CheckItemUsable(CInfGame* pThis, CGameSprite* pSprite, CItem* item, uint& errorCode, int bAsync);
 	void Fix_Hook_HandleMiddleMouseDrag(SDL_Event* pEvent);
+	int Fix_Hook_Op233_ApplyIncrement(CGameEffect* pEffect, CGameSprite* pSprite);
+	int Fix_Hook_Op233_ApplyDrivenEffect(CGameEffect* pChild, CGameSprite* pSprite, CGameEffect* pDriver);
 	void Fix_Hook_ImplementWSPECIALSpeedColumn(CGameSprite* pSprite, int nProficiencyLevel, bool bOffHand);
 	bool Fix_Hook_ItemUsabilityBarbarianClassAllowed(uint notUsableBy);
 	bool Fix_Hook_ItemUsabilityAppendMageMulticlass(CString* pText, uint notUsableBy, uint notUsableBy2, uint combinationBit);

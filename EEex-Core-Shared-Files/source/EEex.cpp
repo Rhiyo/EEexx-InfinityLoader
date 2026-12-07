@@ -4827,6 +4827,12 @@ int EEex::Opcode_Hook_OnCheckAdd(CGameEffect* pEffect, CGameSprite* pSprite) {
 
 				lua_pop(L, 2);                                       // 2 [ ..., pEffectUD, pSpriteUD ]
 			}
+			else {
+				// The call raised an error; luaCallProtected() already removed the error. Pop
+				// _G[immunityFunc] too, otherwise one value leaks onto the Lua stack per check and
+				// later iterations pass the wrong arguments.
+				lua_pop(L, 1);                                       // 2 [ ..., pEffectUD, pSpriteUD ]
+			}
 		}
 		else {
 			FPrint("[!][EEex.dll] op403 (ScreenEffects) - immunityFunc \"%s\" has invalid type\n", immunityFunc);

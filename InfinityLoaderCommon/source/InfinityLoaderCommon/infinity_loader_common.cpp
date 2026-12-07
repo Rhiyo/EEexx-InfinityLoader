@@ -529,6 +529,12 @@ void TrimString(String& str) {
 		}
 	}
 
+	if (curIndex <= startIndex) {
+		// Empty or all whitespace
+		str.clear();
+		return;
+	}
+
 	str.erase(0, startIndex);
 	str.erase(curIndex - startIndex, strSize - startIndex);
 }
@@ -654,12 +660,12 @@ EXPORT DWORD GetINIStr(const String& iniPath, const TCHAR* section, const TCHAR*
 
 			lastError = GetLastError();
 
-			if (handleValid && protonCompatibility() && lastError == ERROR_SUCCESS && numRead == initialBufferSize - 1) {
+			if (handleValid && protonCompatibility() && lastError == ERROR_SUCCESS && numRead == curBufferSize - 1) {
 				// Wine fails to flag ERROR_MORE_DATA so we might have actually truncated
 				lastError = ERROR_MORE_DATA;
 			}
 
-			if (lastError = GetLastError(); lastError == ERROR_SUCCESS || lastError == ERROR_FILE_NOT_FOUND) {
+			if (lastError == ERROR_SUCCESS || lastError == ERROR_FILE_NOT_FOUND) {
 				if (numRead > 0) {
 					outStr = curBuffer;
 					filled = true;
@@ -741,18 +747,46 @@ static DWORD initExePath(const String& workingFolder, const String& iniPath, Str
 	String exeNames;
 	TryRetErr( GetINIStrDef(iniPath, TEXT("General"), TEXT("ExeNames"), TEXT(""), exeNames) )
 
-	DWORD result = -1;
-	ForEveryCharSplit(exeNames, TCHAR{ ',' }, [&](const String str) {
+	// The path of the process running this code. In InfinityLoader.exe that is the loader itself, which
+	// must never be picked as the game (e.g. when the loader has been renamed to one of [General].ExeNames).
+	// Inside the game (InfinityLoaderDLL.dll / the version.dll proxy are loaded) it is the game itself,
+	// which is the right answer whenever its name is listed.
+	const String myPath = getMyPath();
+	const bool inGameProcess = GetModuleHandle(TEXT("InfinityLoaderDLL.dll")) != NULL;
 
-		const String checkingFor = String{ workingFolder }.append(str);
-		if (std::filesystem::exists(checkingFor)) {
-			exePathOut = checkingFor;
-			exeNameOut = str;
-			result = 0;
-			return true;
-		}
-		return false;
-	});
+	const auto isMe = [&](const String& path) {
+		std::error_code ec;
+		return std::filesystem::equivalent(path, myPath, ec) && !ec;
+	};
+
+	DWORD result = -1;
+
+	if (inGameProcess) {
+		ForEveryCharSplit(exeNames, TCHAR{ ',' }, [&](const String str) {
+			const String checkingFor = String{ workingFolder }.append(str);
+			if (isMe(checkingFor)) {
+				exePathOut = checkingFor;
+				exeNameOut = str;
+				result = 0;
+				return true;
+			}
+			return false;
+		});
+	}
+
+	if (result) {
+		ForEveryCharSplit(exeNames, TCHAR{ ',' }, [&](const String str) {
+
+			const String checkingFor = String{ workingFolder }.append(str);
+			if (std::filesystem::exists(checkingFor) && (inGameProcess || !isMe(checkingFor))) {
+				exePathOut = checkingFor;
+				exeNameOut = str;
+				result = 0;
+				return true;
+			}
+			return false;
+		});
+	}
 
 	if (result) {
 		Print("[!][InfinityLoaderCommon.dll] initExePath() - Failed to find any of the executables defined by [General].ExeNames\n");

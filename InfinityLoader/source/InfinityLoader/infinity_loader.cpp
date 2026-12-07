@@ -20,10 +20,19 @@ StringA workingFolderA;
 // Code //
 //////////
 
+// Exit codes the injected stub uses when it can't start InfinityLoaderDLL.dll
+constexpr UINT EXIT_CODE_DLL_LOAD_FAILED = 0xE1A00001;
+constexpr UINT EXIT_CODE_DLL_INIT_NOT_FOUND = 0xE1A00002;
+
 static bool inheritedConsole() {
 	HWND consoleWnd = GetConsoleWindow();
-	DWORD dwProcessId;
-	GetWindowThreadProcessId(consoleWnd, &dwProcessId);
+	if (consoleWnd == NULL) {
+		return false;
+	}
+	DWORD dwProcessId = 0;
+	if (GetWindowThreadProcessId(consoleWnd, &dwProcessId) == 0) {
+		return false;
+	}
 	return GetCurrentProcessId() != dwProcessId;
 }
 
@@ -61,11 +70,11 @@ static DWORD writeProcessString(HANDLE hProcess, const CharType* str, uintptr_t&
 
 	size_t strSizeBytes;
 	if constexpr (std::is_same<CharType, char>::value) {
-		strSizeBytes = (sizeof(char) + 1) * strlen(str);
+		strSizeBytes = sizeof(char) * (strlen(str) + 1);
 	}
 	else {
 		static_assert(std::is_same<CharType, TCHAR>::value, "Bad character type");
-		strSizeBytes = (sizeof(CharType) + 1) * strlenT(str);
+		strSizeBytes = sizeof(CharType) * (strlenT(str) + 1);
 	}
 
 	LPVOID allocPtr = VirtualAllocEx(hProcess, NULL, strSizeBytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -83,6 +92,25 @@ static DWORD writeProcessString(HANDLE hProcess, const CharType* str, uintptr_t&
 
 	memoryPtr = reinterpret_cast<uintptr_t>(allocPtr);
 	return 0;
+}
+
+// Writes "test eax/rax, eax/rax ; jz rel32" with a placeholder offset.
+// Returns the buffer offset just past the jz, for patchJz().
+static size_t writeTestResultJz(AssemblyWriter& writer) {
+#if defined(_WIN64)
+	writer.WriteBytesToBuffer(3, 0x48, 0x85, 0xC0); // test rax,rax
+#else
+	writer.WriteBytesToBuffer(2, 0x85, 0xC0); // test eax,eax
+#endif
+	writer.WriteBytesToBuffer(6, 0x0F, 0x84, 0x00, 0x00, 0x00, 0x00); // jz rel32
+	return writer.GetSize();
+}
+
+// Points the jz written by writeTestResultJz() at the writer's current position.
+static void patchJz(AssemblyWriter& writer, const size_t jzEnd) {
+	const __int32 rel = static_cast<__int32>(writer.GetSize() - jzEnd);
+	unsigned char *const buffer = const_cast<unsigned char*>(writer.GetBuffer());
+	memcpy(buffer + jzEnd - sizeof(__int32), &rel, sizeof(__int32));
 }
 
 static DWORD patchMainThread(HANDLE hProcess, HANDLE hThread) {
@@ -142,12 +170,19 @@ static DWORD patchMainThread(HANDLE hProcess, HANDLE hThread) {
 	writer.WriteArgImmediatePtr(0, dllStrMemory);
 	writer.CallToAddressFar(reinterpret_cast<uintptr_t>(LoadLibrary));
 
+	// if (!result) goto loadFailed;
+	const size_t loadFailedJzEnd = writeTestResultJz(writer);
+
 	///////////////////////////////
 	// Write SharedMemory struct //
 	///////////////////////////////
 
 	HANDLE hChildMappedMemory;
-	DuplicateHandle(GetCurrentProcess(), mappedMemoryHandle(), hProcess, &hChildMappedMemory, 0, false, DUPLICATE_SAME_ACCESS);
+	if (!DuplicateHandle(GetCurrentProcess(), mappedMemoryHandle(), hProcess, &hChildMappedMemory, 0, false, DUPLICATE_SAME_ACCESS)) {
+		DWORD lastError = GetLastError();
+		FPrint("[!][InfinityLoader.exe] patchMainThread() - DuplicateHandle() failed (%d)\n", lastError);
+		return lastError;
+	}
 
 	parentProcessId() = GetCurrentProcessId();
 	stdIn() = GetStdHandle(STD_INPUT_HANDLE);
@@ -176,6 +211,10 @@ static DWORD patchMainThread(HANDLE hProcess, HANDLE hThread) {
 #endif
 
 	writer.CallToAddressFar(reinterpret_cast<uintptr_t>(GetProcAddress));
+
+	// if (!result) goto initNotFound;
+	const size_t initNotFoundJzEnd = writeTestResultJz(writer);
+
 	// Only the lower 32 bits of a HANDLE are significant
 	// https://learn.microsoft.com/en-us/windows/win32/winprog64/interprocess-communication
 	writer.WriteArgImmediate32(0, static_cast<__int32>(reinterpret_cast<uintptr_t>(hChildMappedMemory)));
@@ -192,6 +231,19 @@ static DWORD patchMainThread(HANDLE hProcess, HANDLE hThread) {
 	/////////////////////////////////////////////////////////
 
 	writer.JmpToAddressFar(threadStart);
+
+	///////////////////////////////////////////////////////////////////
+	// Failure paths: exit with a code the parent reports to the user //
+	///////////////////////////////////////////////////////////////////
+
+	// Stack is still aligned with shadow space at both jump sites
+	patchJz(writer, loadFailedJzEnd);
+	writer.WriteArgImmediate32(0, static_cast<__int32>(EXIT_CODE_DLL_LOAD_FAILED));
+	writer.CallToAddressFar(reinterpret_cast<uintptr_t>(ExitProcess));
+
+	patchJz(writer, initNotFoundJzEnd);
+	writer.WriteArgImmediate32(0, static_cast<__int32>(EXIT_CODE_DLL_INIT_NOT_FOUND));
+	writer.CallToAddressFar(reinterpret_cast<uintptr_t>(ExitProcess));
 
 	//writer.printBuffer();
 	if (!WriteProcessMemory(hProcess, codeMem, writer.GetBuffer(), writer.GetSize(), NULL)) {
@@ -363,6 +415,23 @@ static DWORD startGame() {
 		lastError = GetLastError();
 		FPrint("[!][InfinityLoader.exe] startGame() - WaitForSingleObject() failed (%d)\n", lastError);
 		goto errorFinally;
+	}
+
+	{
+		DWORD exitCode;
+		if (GetExitCodeProcess(processInfo.hProcess, &exitCode)) {
+			if (exitCode == EXIT_CODE_DLL_LOAD_FAILED) {
+				FPrint("[!][InfinityLoader.exe] startGame() - The game could not load InfinityLoaderDLL.dll\n");
+				MessageBox(NULL, TEXT("The game could not load InfinityLoaderDLL.dll.\n\n")
+					TEXT("Check that it is in the game folder and that the Microsoft Visual C++ Redistributable (x64) is installed."),
+					TEXT("InfinityLoader.exe"), MB_ICONERROR);
+			}
+			else if (exitCode == EXIT_CODE_DLL_INIT_NOT_FOUND) {
+				FPrint("[!][InfinityLoader.exe] startGame() - InfinityLoaderDLL.dll has no Init() export\n");
+				MessageBox(NULL, TEXT("InfinityLoaderDLL.dll has no Init() function; it may be from a different version."),
+					TEXT("InfinityLoader.exe"), MB_ICONERROR);
+			}
+		}
 	}
 
 	if (!CloseHandle(processInfo.hProcess)) {
@@ -571,12 +640,21 @@ static DWORD init() {
 
 	TryRetErr( CreateMappedMemory(mappedMemoryHandle(), mappedMemory()) )
 	protonCompatibility() = tempProtonCompatibility;
-	TryRetErr( InitPaths(dbPath, exePath, exeName, iniPath, workingFolder, workingFolderA) )
+
+	// InitPaths() sets iniPath and workingFolder before it looks for the game exe, so the log file and
+	// debug output can be set up even when that lookup fails; otherwise the failure is never logged.
+	const DWORD initPathsError = InitPaths(dbPath, exePath, exeName, iniPath, workingFolder, workingFolderA);
 	TryRetErr( GetINIBoolDef(iniPath, TEXT("General"), TEXT("Debug"), false, debug()) )
 	TryRetErr( GetINIBoolDef(iniPath, TEXT("General"), TEXT("TargetSpawnsConsole"), false, targetSpawnsConsole()) )
 	TryRetErr( checkAutoRedirectToFile() )
 	TryElseRetErr( UnbufferCrtStreams(), FPrint("[!][InfinityLoader.exe] init() - UnbufferCrtStreams() failed (%d)\n", error) )
 	TryElseRetErr( InitFPrint(), FPrint("[!][InfinityLoader.exe] init() - InitFPrint() failed (%d)\n", error) )
+
+	if (initPathsError) {
+		FPrint("[!][InfinityLoader.exe] init() - Could not find the game executable; check [General].ExeNames in InfinityLoader.ini\n");
+		return initPathsError;
+	}
+
 	return ERROR_SUCCESS;
 }
 
@@ -609,14 +687,23 @@ int main(int argc, char* argv[]) {
 			if (lastError != -2) {
 				goto error;
 			}
-			return 0;
+			return 1;
 		}
 
 		if (startGame()) {
 		error:;
-			showConsole();
-			Print("Press any key to continue . . .\n");
-			std::cin.get();
+			// Under Wine/Proton (or with no console) a "press any key" prompt is invisible, so use a message box
+			if (protonCompatibility() || GetConsoleWindow() == NULL) {
+				MessageBox(NULL, TEXT("InfinityLoader.exe failed to start the game.\n\n")
+					TEXT("Set LogFile=InfinityLoader.log in InfinityLoader.ini to see why."),
+					TEXT("InfinityLoader.exe"), MB_ICONERROR);
+			}
+			else {
+				showConsole();
+				Print("Press any key to continue . . .\n");
+				std::cin.get();
+			}
+			return 1;
 		}
 	}
 	__except (exceptionFilter(GetExceptionInformation())) {}

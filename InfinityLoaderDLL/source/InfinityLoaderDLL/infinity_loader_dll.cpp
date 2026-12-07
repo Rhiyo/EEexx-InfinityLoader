@@ -275,19 +275,31 @@ static DWORD findPatterns(void* sectionPtr, DWORD sectionSize) {
 
 	const long long exeLastModifiedTime = getFileLastModifiedTime(exePath());
 
+	// The modified time alone doesn't identify the exe (a copy can keep it, or a different exe can be
+	// picked up), so the cache is also keyed on the exe's name and size.
+	std::error_code sizeError;
+	const uintmax_t exeSize = std::filesystem::file_size(exePath(), sizeError);
+	const String exeCacheKey = String{ exeName() }.append(TEXT("|")).append(
+		sizeError ? String{ TEXT("?") } : UIntPtrToDecStr(static_cast<uintptr_t>(exeSize)));
+
+	String cachedExeKey;
+	TryRetErr( GetINIStrDef(iniPath(), TEXT("Auto-Generated"), TEXT("CachedExeKey"), TEXT(""), cachedExeKey) )
+
 	if (alreadyCached) {
 		if (debug()) {
 			FPrint("[?][InfinityLoaderDLL.dll] findPatterns() - exeLastModifiedTime: %lld, CachedExeTime: %lld\n", exeLastModifiedTime, cachedExeTime);
 		}
-		if (exeLastModifiedTime == cachedExeTime) {
+		if (exeLastModifiedTime == cachedExeTime && !sizeError && exeCacheKey == cachedExeKey) {
 			attemptUseCached = true;
 		}
 	}
 
 	if (!attemptUseCached) {
-		if (DWORD lastError = SetINILongLong(iniPath(), TEXT("Auto-Generated"), TEXT("CachedExeTime"), exeLastModifiedTime)) {
-			return lastError;
-		}
+		// Invalidate the cache until every pattern has been found again. Previously the new time was written
+		// here, before searching, so a failed search left a "valid" cache full of stale addresses that the
+		// next launch used without checking (and crashed on).
+		WritePrivateProfileString(TEXT("Auto-Generated"), TEXT("CachedExeTime"), NULL, iniPath().c_str());
+		WritePrivateProfileString(TEXT("Auto-Generated"), TEXT("CachedExeKey"), NULL, iniPath().c_str());
 	}
 
 	if (debug()) {
@@ -311,6 +323,12 @@ static DWORD findPatterns(void* sectionPtr, DWORD sectionSize) {
 			returnVal = tempReturnVal;
 		}
 	});
+
+	if (returnVal == ERROR_SUCCESS && !attemptUseCached && !sizeError) {
+		// Every pattern was found: the cached addresses can be trusted next time
+		TryRetErr( SetINILongLong(iniPath(), TEXT("Auto-Generated"), TEXT("CachedExeTime"), exeLastModifiedTime) )
+		TryRetErr( SetINIStr(iniPath(), TEXT("Auto-Generated"), TEXT("CachedExeKey"), exeCacheKey) )
+	}
 
 	return returnVal;
 }
@@ -1286,17 +1304,25 @@ static void bindToParentOSHandles() {
 	//      omitted before replacing STD_INPUT_HANDLE/STD_OUTPUT_HANDLE/STD_ERROR_HANDLE via SetStdHandle().
 
 	HANDLE parentProcessHandle = OpenProcess(PROCESS_DUP_HANDLE, false, parentProcessId());
+
+	if (parentProcessHandle == NULL) {
+		// Keep the handles AttachConsole() set up
+		return;
+	}
+
 	HANDLE currentProcessHandle = GetCurrentProcess();
-	HANDLE duplicatedHandle;
 
-	DuplicateHandle(parentProcessHandle, stdIn(), currentProcessHandle, &duplicatedHandle, 0, false, DUPLICATE_SAME_ACCESS);
-	SetStdHandle(STD_INPUT_HANDLE, duplicatedHandle);
+	const auto bindOne = [&](const DWORD stdHandleId, const HANDLE parentHandle) {
+		HANDLE duplicatedHandle;
+		if (DuplicateHandle(parentProcessHandle, parentHandle, currentProcessHandle, &duplicatedHandle, 0, false, DUPLICATE_SAME_ACCESS)) {
+			SetStdHandle(stdHandleId, duplicatedHandle);
+		}
+		// On failure keep the handle AttachConsole() set up, rather than reusing another stream's handle
+	};
 
-	DuplicateHandle(parentProcessHandle, stdOut(), currentProcessHandle, &duplicatedHandle, 0, false, DUPLICATE_SAME_ACCESS);
-	SetStdHandle(STD_OUTPUT_HANDLE, duplicatedHandle);
-
-	DuplicateHandle(parentProcessHandle, stdErr(), currentProcessHandle, &duplicatedHandle, 0, false, DUPLICATE_SAME_ACCESS);
-	SetStdHandle(STD_ERROR_HANDLE, duplicatedHandle);
+	bindOne(STD_INPUT_HANDLE, stdIn());
+	bindOne(STD_OUTPUT_HANDLE, stdOut());
+	bindOne(STD_ERROR_HANDLE, stdErr());
 
 	BindCrtStreamsToOSHandles();
 	CloseHandle(parentProcessHandle);
@@ -1307,6 +1333,12 @@ bool attachedToConsole = false;
 static DWORD attachToConsole(bool force = false) {
 
 	if (targetSpawnsConsole() || (!force && attachedToConsole)) {
+		return ERROR_SUCCESS;
+	}
+
+	if (parentProcessId() == GetCurrentProcessId()) {
+		// Started in-process by the version.dll proxy: there is no launcher console to attach to,
+		// output goes to the std handles (and log file) the proxy set up
 		return ERROR_SUCCESS;
 	}
 
@@ -2179,23 +2211,48 @@ void __stdcall Init(HANDLE mappedMemoryHandle) {
 		// regions not protected by __try and __except in InfinityLoaderDLL.dll.
 		SetUnhandledExceptionFilter(unhandledExceptionFilter);
 
+		bool patchingStarted = false;
+
 		if (const byte result = init(mappedMemoryHandle)) {
 			if (result == 2) {
 				goto errorLogged;
 			}
+			// Nothing could be logged; don't fail silently
+			MessageBox(NULL, TEXT("EEex could not start (InfinityLoaderDLL.dll initialization failed). The game will run without it."),
+				TEXT("InfinityLoaderDLL.dll"), MB_ICONWARNING);
 			return;
 		}
 
-		if (checkDisableSetUnhandledExceptionFilter() || patchExe()) {
+		if (checkDisableSetUnhandledExceptionFilter()) {
+			goto errorLogged;
+		}
+
+		patchingStarted = true;
+
+		if (patchExe()) {
 			goto errorLogged;
 		}
 
 		goto cleanup;
 
 	errorLogged:;
-		ShowWindow(GetConsoleWindow(), SW_SHOW);
-		Print("Press any key to continue . . .\n");
-		_getch(); // TODO: This properly blocks, unlike `std::cin.get()`. Is something wrong with binding to the parent's console handles?
+		if (protonCompatibility() || !attachedToConsole || GetConsoleWindow() == NULL) {
+			// A "press any key" prompt would be invisible and either hang the game or be skipped
+			MessageBox(NULL, patchingStarted
+				? TEXT("EEex failed while patching the game; see the log for details.\n\nThe game will close, because it may be only partly patched.")
+				: TEXT("EEex failed to start; see the log for details.\n\nThe game will run without it."),
+				TEXT("InfinityLoaderDLL.dll"), MB_ICONERROR);
+		}
+		else {
+			ShowWindow(GetConsoleWindow(), SW_SHOW);
+			Print("Press any key to continue . . .\n");
+			_getch(); // TODO: This properly blocks, unlike `std::cin.get()`. Is something wrong with binding to the parent's console handles?
+		}
+
+		if (patchingStarted) {
+			// A partly patched game is likely to crash or corrupt saves later
+			ExitProcess(1);
+		}
 
 	cleanup:;
 		detatchFromConsole();

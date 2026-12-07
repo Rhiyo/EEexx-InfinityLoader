@@ -87,12 +87,18 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "InfinityLoaderUtil", "Infin
 		{D9C93319-E74F-42F0-8227-1925A3AD9535} = {D9C93319-E74F-42F0-8227-1925A3AD9535}
 	EndProjectSection
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "InfinityLoaderProxy", "InfinityLoaderProxy\InfinityLoaderProxy.vcxproj", "{6F3C2B8E-5D1A-4E47-9B2C-8A7E1F0D4C35}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Release|x64 = Release|x64
 		Release|x86 = Release|x86
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{6F3C2B8E-5D1A-4E47-9B2C-8A7E1F0D4C35}.Release|x64.ActiveCfg = Release|x64
+		{6F3C2B8E-5D1A-4E47-9B2C-8A7E1F0D4C35}.Release|x64.Build.0 = Release|x64
+		{6F3C2B8E-5D1A-4E47-9B2C-8A7E1F0D4C35}.Release|x86.ActiveCfg = Release|Win32
+		{6F3C2B8E-5D1A-4E47-9B2C-8A7E1F0D4C35}.Release|x86.Build.0 = Release|Win32
 		{8AD6ECF6-7320-4DC3-83B5-D0D54664D3A1}.Release|x64.ActiveCfg = Release|x64
 		{8AD6ECF6-7320-4DC3-83B5-D0D54664D3A1}.Release|x64.Build.0 = Release|x64
 		{8AD6ECF6-7320-4DC3-83B5-D0D54664D3A1}.Release|x86.ActiveCfg = Release|Win32

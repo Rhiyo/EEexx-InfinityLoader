@@ -169,7 +169,14 @@ static DWORD processINICategoryPatternValue(
 static bool findByteList(void* sectionPtr, DWORD sectionSize, std::list<PatternByteEntry>& byteList, uintptr_t& addressOut)
 {
 	unsigned char* curAddress = reinterpret_cast<unsigned char*>(sectionPtr);
-	unsigned char* endAddress = curAddress + sectionSize;
+
+	if (byteList.size() > sectionSize)
+	{
+		return false;
+	}
+
+	// Last address where the whole pattern still fits inside the section
+	unsigned char* endAddress = curAddress + (sectionSize - byteList.size()) + 1;
 
 	for (; curAddress < endAddress; ++curAddress)
 	{
@@ -415,6 +422,7 @@ static bool handlePatternOperations(String iniCategoryName, String operationsStr
 				if (!decodeByteString(arg2, byteList, errorStr))
 				{
 					FPrintT(TEXT("[!][InfinityLoaderDLL.dll] handlePatternOperations() - Failed to decode BYTES value for [%s].Operations: \"%s\", %s\n"), iniCategoryName.c_str(), arg2.c_str(), errorStr.c_str());
+					result = false;
 					return true;
 				}
 
@@ -633,9 +641,10 @@ DWORD findINICategoryPattern(void* sectionPtr, DWORD sectionSize, const String& 
 			return lastError;
 		}
 
-		if (operations != TEXT(""))
+		if (operations != TEXT("") && !handlePatternOperations(iniCategoryName, operations, foundAddress))
 		{
-			handlePatternOperations(iniCategoryName, operations, foundAddress);
+			FPrintT(TEXT("[!][InfinityLoaderDLL.dll] findINICategoryPattern() - [%s].Operations failed\n"), iniCategoryName.c_str());
+			return -1;
 		}
 
 		PatternValueHandle handle;
@@ -659,7 +668,11 @@ DWORD findINICategoryPattern(void* sectionPtr, DWORD sectionSize, const String& 
 		{
 			uintptr_t foundAddress;
 
-			if (!findByteList(curAddress, sectionSize, byteList, foundAddress))
+			// Only search what is left of the section after the previous match
+			const DWORD remainingSize = sectionSize - static_cast<DWORD>(
+				reinterpret_cast<uintptr_t>(curAddress) - reinterpret_cast<uintptr_t>(sectionPtr));
+
+			if (!findByteList(curAddress, remainingSize, byteList, foundAddress))
 			{
 				break;
 			}
@@ -669,9 +682,10 @@ DWORD findINICategoryPattern(void* sectionPtr, DWORD sectionSize, const String& 
 
 			uintptr_t finalAddress = foundAddress;
 
-			if (operations != TEXT(""))
+			if (operations != TEXT("") && !handlePatternOperations(iniCategoryName, operations, finalAddress))
 			{
-				handlePatternOperations(iniCategoryName, operations, finalAddress);
+				FPrintT(TEXT("[!][InfinityLoaderDLL.dll] findINICategoryPattern() - [%s].Operations failed\n"), iniCategoryName.c_str());
+				return -1;
 			}
 
 			sharedState().AddListPatternValue(handle, finalAddress);

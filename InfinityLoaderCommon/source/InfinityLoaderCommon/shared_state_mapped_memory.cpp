@@ -2,6 +2,11 @@
 #include "infinity_loader_common.h"
 #include "shared_state_mapped_memory_types.h"
 #include "shared_state_mapped_memory_impl.cpp"
+#include "shared_state_mapped_memory_layout.h"
+
+// The version.dll proxy (InfinityLoaderProxy) fills this block through SharedStateMappedMemoryLayout
+static_assert(sizeof(SharedStateMappedMemoryLayout) == sizeof(SharedStateMappedMemoryData),
+	"SharedStateMappedMemoryLayout must match SharedStateMappedMemoryData");
 
 /////////////////////////////
 // SharedStateMappedMemory //
@@ -133,6 +138,10 @@ EXPORT bool& SharedStateMappedMemory::Pause() {
 EXPORT bool& SharedStateMappedMemory::ProtonCompatibility() {
 	return data()->options.protonCompatibility;
 }
+
+// Field-by-field check; member functions of the friend class can see the private fields
+static_assert(offsetof(SharedStateMappedMemoryLayout, targetSpawnsConsole) == sizeof(SharedIO) + 3,
+	"SharedStateMappedMemoryLayout must match SharedStateMappedMemoryData");
 
 EXPORT bool& SharedStateMappedMemory::TargetSpawnsConsole() {
 	return data()->options.targetSpawnsConsole;

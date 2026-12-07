@@ -6,6 +6,7 @@
 //---------------------------//
 
 TimeType numTicksInMicrosecond;
+TimeType performanceFrequency = 1;
 TimeType initTime;
 
 //-----------------------------//
@@ -53,13 +54,16 @@ TimeType getTime()
 {
 	LARGE_INTEGER result;
 	QueryPerformanceCounter(&result);
-	return result.QuadPart / numTicksInMicrosecond;
+	// Split to avoid both overflow and losing precision when the counter frequency isn't a whole number of MHz
+	return (result.QuadPart / performanceFrequency) * 1000000
+		+ (result.QuadPart % performanceFrequency) * 1000000 / performanceFrequency;
 }
 
 void initTimeUtil()
 {
 	LARGE_INTEGER result;
 	QueryPerformanceFrequency(&result);
+	performanceFrequency = result.QuadPart;
 	numTicksInMicrosecond = result.QuadPart / 1000000;
 	initTime = getTime();
 }

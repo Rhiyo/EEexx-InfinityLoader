@@ -1,6 +1,7 @@
 
 #include <algorithm>
 #include <deque>
+#include <type_traits>
 
 #include "coordinate_util.hpp"
 #include "debug_window.hpp"
@@ -78,6 +79,8 @@ class RollingAverage
 
 	T currentAverage = 0;
 	std::deque<Entry> queue{};
+	// Running total of queue values, so recalculate() doesn't re-sum the whole window on every frame
+	std::conditional_t<std::is_floating_point_v<T>, double, long long> runningSum = 0;
 
 public:
 	RollingAverage(TimeType timeWindow);
@@ -106,6 +109,7 @@ template<typename T>
 void RollingAverage<T>::push(TimeType currentTime, T value)
 {
 	queue.emplace_back(currentTime, value);
+	runningSum += value;
 }
 
 template<typename T>
@@ -115,17 +119,18 @@ void RollingAverage<T>::recalculate(TimeType currentTime)
 
 	while (!queue.empty() && queue.front().timestamp < dropTime)
 	{
+		runningSum -= queue.front().value;
 		queue.pop_front();
 	}
 
-	T sum = 0;
-
-	for (const Entry& entry : queue)
+	if (queue.empty())
 	{
-		sum += entry.value;
+		runningSum = 0;
+		currentAverage = 0;
+		return;
 	}
 
-	currentAverage = sum / static_cast<T>(queue.size());
+	currentAverage = static_cast<T>(runningSum / static_cast<decltype(runningSum)>(queue.size()));
 }
 
 //////////////////////////////
@@ -204,13 +209,13 @@ template<typename T>
 void ExponentialMovingAverage<T>::Reset(T value)
 {
 	initialized = true;
-	value = static_cast<double>(value);
+	currentAverage = static_cast<double>(value);
 }
 
 template<typename T>
 void ExponentialMovingAverage<T>::setAlpha(double alpha)
 {
-	alpha = std::clamp(alpha, 0.0, 1.0);
+	this->alpha = std::clamp(alpha, 0.0, 1.0);
 }
 
 template<typename T>
@@ -884,8 +889,28 @@ static int getWindowRefreshRate()
 	CBaldurChitin *const pChitin = *p_g_pBaldurChitin;
 	SDL_Window *const pWindow = pChitin->cVideo.pCurrentMode->m_pWindow;
 	SDL_VideoDisplay *const pVideoDisplay = p_SDL_GetDisplayForWindow(pWindow);
+
+	// Windows (and Wine) may report 0 or 1 Hz to mean "hardware default"; that would divide by zero or pace at 1 FPS
+	if (pVideoDisplay == nullptr || pVideoDisplay->current_mode.refresh_rate < 24)
+	{
+		return 60;
+	}
+
 	return pVideoDisplay->current_mode.refresh_rate;
 }
+
+// Minimised, hidden or without keyboard focus (alt-tabbed)
+static bool isBackgrounded()
+{
+	SDL_Window *const pWindow = (*p_g_pBaldurChitin)->cVideo.pCurrentMode->m_pWindow;
+	const unsigned int nFlags = static_cast<unsigned int>(p_SDL_GetWindowFlags(pWindow));
+	return (nFlags & (SDL_WindowFlags::SDL_WINDOW_MINIMIZED | SDL_WindowFlags::SDL_WINDOW_HIDDEN)) != 0
+		|| (nFlags & SDL_WindowFlags::SDL_WINDOW_INPUT_FOCUS) == 0;
+}
+
+// Render rate while the game is in the background: the engine's own logic rate, so an alt-tabbed or minimised
+// game doesn't keep the CPU and GPU busy at the full refresh rate (Bubb13/EEex#124)
+constexpr int BACKGROUND_FPS_LIMIT = 30;
 
 static bool isFullscreen()
 {
@@ -925,6 +950,12 @@ void EEex::SetUncapFPSEnabled(bool bEnabled)
 	}
 
 	bUncapFPSEnabled = bEnabled;
+
+	if (bEnabled)
+	{
+		// Don't run all the logic ticks "missed" while uncapping was off back to back
+		nTargetNextFullTickStartTime = getTime();
+	}
 }
 
 void EEex::SetVSyncEnabled(bool bEnable, bool bResetDevice)
@@ -1301,6 +1332,17 @@ static void trackSyncUpdateDelta(TimeType nStartTime)
 static void scheduleFullTick(const TimeType nEndTime, const TimeType nLateBy)
 {
 	const TimeType nIdealFrameInterval = 1000000 / *CChitin::p_TIMER_UPDATES_PER_SECOND;
+
+	// After a long stall (area load, save, window drag) don't fast-forward through every missed tick back to back,
+	// which makes creatures jump ahead; resynchronise instead. Small lateness is still caught up gradually.
+	constexpr TimeType MAX_CATCH_UP_TICKS = 3;
+
+	if (nLateBy > nIdealFrameInterval * MAX_CATCH_UP_TICKS)
+	{
+		nTargetNextFullTickStartTime += nLateBy + nIdealFrameInterval;
+		return;
+	}
+
 	nTargetNextFullTickStartTime += nIdealFrameInterval + (nLateBy / 10);
 }
 
@@ -1378,20 +1420,30 @@ static void flip(CChitin *const pChitin)
 		rollingFlipTime.Plot("Flip Time", nFlipEndTime, nFlipTimeTaken);
 	}
 
+	// 0 = unlimited
+	TimeType nTargetFlipHz = 0;
+
 	if (bVSyncEnabled)
 	{
 		const int nWindowRefreshRate = getWindowRefreshRate();
 		const bool bIsFullscreen = isFullscreen();
 		const int nVSyncMaxHz = EEex::UncapFPS_FullscreenVRR && bIsFullscreen ? nWindowRefreshRate - 3 : nWindowRefreshRate;
 
-		const TimeType nTargetFlipHz = EEex::UncapFPS_FPSLimitEnabled ? (std::min)(EEex::UncapFPS_FPSLimit, nVSyncMaxHz) : nVSyncMaxHz;
-		const TimeType nTargetNextFlipCallEndTime = nFlipEndTime + (1000000 / nTargetFlipHz);
-
-		nTargetNextFlipCallStartTime = nTargetNextFlipCallEndTime - averageFlipTime.get();
+		nTargetFlipHz = EEex::UncapFPS_FPSLimitEnabled ? (std::min)(EEex::UncapFPS_FPSLimit, nVSyncMaxHz) : nVSyncMaxHz;
 	}
 	else if (EEex::UncapFPS_FPSLimitEnabled)
 	{
-		const TimeType nTargetNextFlipCallEndTime = nFlipEndTime + (1000000 / EEex::UncapFPS_FPSLimit);
+		nTargetFlipHz = EEex::UncapFPS_FPSLimit;
+	}
+
+	if (isBackgrounded())
+	{
+		nTargetFlipHz = nTargetFlipHz == 0 ? BACKGROUND_FPS_LIMIT : (std::min)(nTargetFlipHz, static_cast<TimeType>(BACKGROUND_FPS_LIMIT));
+	}
+
+	if (nTargetFlipHz > 0)
+	{
+		const TimeType nTargetNextFlipCallEndTime = nFlipEndTime + (1000000 / nTargetFlipHz);
 		nTargetNextFlipCallStartTime = nTargetNextFlipCallEndTime - averageFlipTime.get();
 	}
 	else
@@ -1501,9 +1553,21 @@ void CChitin::Override_Update()
 	// Dump Lua values that were not properly cleaned up from the stack //
 	//////////////////////////////////////////////////////////////////////
 
+	// Only dump when the stack depth changes. Dumping every iteration meant a single leak printed the whole stack
+	// to the console/log every frame, and the I/O grew with each leaked value until game logic slowed to a crawl
+	// (Bubb13/EEex#150). The values are not removed, in case something intentionally keeps them there.
+	static int nLastDumpedTop = 0;
 	lua_State *const L = *p_g_lua;
+	const int nTop = lua_gettop(L);
+	const bool bDumpStack = nTop != nLastDumpedTop;
+	nLastDumpedTop = nTop;
 
-	for (int nIndex = lua_gettop(L); nIndex > 0; --nIndex)
+	if (bDumpStack && nTop > 0)
+	{
+		p_SDL_Log("[EEex.dll] %d Lua value(s) left on the stack:", nTop);
+	}
+
+	for (int nIndex = bDumpStack ? nTop : 0; nIndex > 0; --nIndex)
 	{
 		const int nType = lua_type(L, nIndex);
 

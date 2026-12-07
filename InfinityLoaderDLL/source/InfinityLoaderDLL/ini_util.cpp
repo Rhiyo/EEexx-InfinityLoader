@@ -1,5 +1,6 @@
 
 #include <sstream>
+#include <vector>
 
 #include "infinity_loader_common_api.h"
 #include "protection_util.hpp"
@@ -197,6 +198,30 @@ static bool findByteList(void* sectionPtr, DWORD sectionSize, std::list<PatternB
 	}
 
 	return false;
+}
+
+// True if the whole pattern fits inside the section at `address` and its bytes still match
+static bool patternMatchesAt(void* sectionPtr, DWORD sectionSize, const std::list<PatternByteEntry>& byteList, const uintptr_t address)
+{
+	const uintptr_t sectionStart = reinterpret_cast<uintptr_t>(sectionPtr);
+
+	if (address < sectionStart || byteList.size() > sectionSize || address - sectionStart > sectionSize - byteList.size())
+	{
+		return false;
+	}
+
+	const unsigned char* checkAddress = reinterpret_cast<const unsigned char*>(address);
+
+	for (const PatternByteEntry& entry : byteList)
+	{
+		if (!entry.isWild && entry.byte != *checkAddress)
+		{
+			return false;
+		}
+		++checkAddress;
+	}
+
+	return true;
 }
 
 template<typename Func>
@@ -587,7 +612,56 @@ DWORD findINICategoryPattern(void* sectionPtr, DWORD sectionSize, const String& 
 	bool noCache;
 	TryRetErr( GetINIBoolDef(iniPath, iniCategoryName.c_str(), TEXT("NoCache"), false, noCache) )
 
+	String pattern;
+
+	if (DWORD lastError = GetINIStrDef(iniPath, iniCategoryName.c_str(), TEXT("Pattern"), TEXT(""), pattern))
+	{
+		return lastError;
+	}
+
+	std::list<PatternByteEntry> byteList;
+	String errorStr;
+
+	if (!decodeByteString(pattern, byteList, errorStr))
+	{
+		FPrintT(TEXT("[!][InfinityLoaderDLL.dll] findINICategoryPattern() - Failed to decode [%s].Pattern: \"%s\"\n"), iniCategoryName.c_str(), errorStr.c_str());
+		return -1;
+	}
+
+	// Only trust cached values if the pattern still matches where it was found last time. The cache key (exe name,
+	// size and time) can't rule out every way the exe could change, and a stale address would be patched blindly.
+	bool cachedMatchesValid = false;
+
 	if (!noCache && attemptUseCached)
+	{
+		String cachedMatches;
+		TryRetErr( GetINIStrDef(iniPath, iniCategoryName.c_str(), TEXT("CachedMatchAddresses"), TEXT(""), cachedMatches) )
+
+		cachedMatchesValid = !cachedMatches.empty();
+
+		ForEveryCharSplit(cachedMatches, TCHAR{ ',' }, [&](const String str) {
+			uintptr_t matchAddress = 0;
+			try {
+				matchAddress = static_cast<uintptr_t>(std::stoull(str));
+			}
+			catch (...) {
+				cachedMatchesValid = false;
+				return true;
+			}
+			if (!patternMatchesAt(sectionPtr, sectionSize, byteList, matchAddress)) {
+				cachedMatchesValid = false;
+				return true;
+			}
+			return false;
+		});
+
+		if (!cachedMatchesValid && debug())
+		{
+			FPrintT(TEXT("[?][InfinityLoaderDLL.dll] findINICategoryPattern() - Cached [%s] no longer matches; searching again\n"), iniCategoryName.c_str());
+		}
+	}
+
+	if (cachedMatchesValid)
 	{
 		bool filled;
 
@@ -608,21 +682,8 @@ DWORD findINICategoryPattern(void* sectionPtr, DWORD sectionSize, const String& 
 		}
 	}
 
-	String pattern;
-
-	if (DWORD lastError = GetINIStrDef(iniPath, iniCategoryName.c_str(), TEXT("Pattern"), TEXT(""), pattern))
-	{
-		return lastError;
-	}
-
-	std::list<PatternByteEntry> byteList;
-	String errorStr;
-
-	if (!decodeByteString(pattern, byteList, errorStr))
-	{
-		FPrintT(TEXT("[!][InfinityLoaderDLL.dll] findINICategoryPattern() - Failed to decode [%s].Pattern: \"%s\"\n"), iniCategoryName.c_str(), errorStr.c_str());
-		return -1;
-	}
+	// Where the pattern matched, before Operations; cached so the match can be re-checked next launch
+	std::vector<uintptr_t> matchAddresses{};
 
 	if (type == PatternValueType::SINGLE)
 	{
@@ -633,6 +694,8 @@ DWORD findINICategoryPattern(void* sectionPtr, DWORD sectionSize, const String& 
 			FPrintT(TEXT("[!][InfinityLoaderDLL.dll] findINICategoryPattern() - Could not find [%s].Pattern\n"), iniCategoryName.c_str());
 			return -1;
 		}
+
+		matchAddresses.push_back(foundAddress);
 
 		String operations;
 
@@ -680,6 +743,7 @@ DWORD findINICategoryPattern(void* sectionPtr, DWORD sectionSize, const String& 
 			String operations;
 			TryRetErr( GetINIStrDef(iniPath, iniCategoryName.c_str(), TEXT("Operations"), TEXT(""), operations) )
 
+			matchAddresses.push_back(foundAddress);
 			uintptr_t finalAddress = foundAddress;
 
 			if (operations != TEXT("") && !handlePatternOperations(iniCategoryName, operations, finalAddress))
@@ -703,6 +767,15 @@ DWORD findINICategoryPattern(void* sectionPtr, DWORD sectionSize, const String& 
 
 	if (!noCache)
 	{
+		OStringStream matchStream{};
+
+		for (size_t i = 0; i < matchAddresses.size(); ++i)
+		{
+			matchStream << (i > 0 ? TEXT(",") : TEXT("")) << UIntPtrToDecStr(matchAddresses[i]);
+		}
+
+		TryRetErr( SetINIStr(iniPath, iniCategoryName.c_str(), TEXT("CachedMatchAddresses"), matchStream.str()) )
+
 		if (type == PatternValueType::SINGLE)
 		{
 			TryRetErr( SetINIUIntPtr(iniPath, iniCategoryName.c_str(), TEXT("CachedAddress"), sharedState().GetSinglePatternValue(valueHandleOut)) )

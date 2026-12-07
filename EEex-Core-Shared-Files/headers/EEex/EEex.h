@@ -186,6 +186,8 @@ namespace EEex {
 	int Fix_Hook_CheckItemUsable(CInfGame* pThis, CGameSprite* pSprite, CItem* item, uint& errorCode, int bAsync);
 	void Fix_Hook_HandleMiddleMouseDrag(SDL_Event* pEvent);
 	void Fix_Hook_ImplementWSPECIALSpeedColumn(CGameSprite* pSprite, int nProficiencyLevel, bool bOffHand);
+	bool Fix_Hook_ItemUsabilityBarbarianClassAllowed(uint notUsableBy);
+	bool Fix_Hook_ItemUsabilityAppendMageMulticlass(CString* pText, uint notUsableBy, uint notUsableBy2, uint combinationBit);
 	void Fix_Hook_OnBeforeUIKillCapture();
 	bool Fix_Hook_OnUIItemCheckRenderScrollbar(uiItem* pItem, bool bVisible);
 	int Fix_Hook_ReadItemAnimSequence(const char* sCell, const char* sFormat, unsigned char* pSequence);

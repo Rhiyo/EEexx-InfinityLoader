@@ -69,7 +69,8 @@ public:
 	TimeType LogicTickLateBy(TimeType now) const { return now - nNextLogicTickTime; }
 	TimeType NextLogicTickTime() const { return nNextLogicTickTime; }
 
-	// Call when a logic tick starts (at `startTime`); schedules the next one
+	// Call when a logic tick starts (at `startTime`); schedules the next one. Ticks that weren't due yet (forced
+	// by the engine) are ignored.
 	void OnLogicTickStarted(TimeType startTime, int nLogicTicksPerSecond);
 
 	////////////

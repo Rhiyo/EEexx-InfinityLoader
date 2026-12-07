@@ -707,7 +707,8 @@ static int expScrollScaleSpeedToTime(int src, int dst, int minStep, int threshol
 		const ExpScrollEndReason endReason = result.endReason;
 		const int nSteps = result.nStepCount;
 
-		if (!result.bHadNonMinStep || endReason == ExpScrollEndReason::GRANULARITY || nSteps * microsecondDelta >= targetMicroseconds)
+		// 64-bit product: nSteps (thousands for large speeds) * microsecondDelta (up to 500000) overflows int
+		if (!result.bHadNonMinStep || endReason == ExpScrollEndReason::GRANULARITY || static_cast<TimeType>(nSteps) * microsecondDelta >= targetMicroseconds)
 		{
 			return speed;
 		}
@@ -978,14 +979,18 @@ void CInfinity::Override_SetScreenShake(int bScreenShake, ushort duration, CPoin
 	this->m_screenShakeDelta.x = screenShakeDelta->x * 1024;
 	this->m_screenShakeDelta.y = screenShakeDelta->y * 1024;
 
-	this->m_screenShakeDecrease.x = std::abs(this->m_screenShakeDelta.x) / duration;
-	this->m_screenShakeDecrease.y = std::abs(this->m_screenShakeDelta.y) / duration;
+	// Guard: a zero duration would be an integer divide by zero (crash)
+	const int nDuration = (std::max)(1, static_cast<int>(duration));
+	this->m_screenShakeDecrease.x = std::abs(this->m_screenShakeDelta.x) / nDuration;
+	this->m_screenShakeDecrease.y = std::abs(this->m_screenShakeDelta.y) / nDuration;
 
 	// Patch: Handle screen shakes using time (not ticks)
 	// |
 	const TimeType nTime = getTime();
 	bScreenShakeMagnitudeLocked = rand() % 2 == 0;
-	nScreenShakeNextMagnitudeLockChange = nTime + (rand() % getScreenShakeMagnitudeLockChangeInterval());
+	// Scale rand() across the whole interval: `rand() % interval` only reached the first 32767 us (RAND_MAX on MSVC)
+	// of the ~266667 us interval, so the first lock change always came almost immediately instead of at a random phase
+	nScreenShakeNextMagnitudeLockChange = nTime + static_cast<TimeType>(rand()) * getScreenShakeMagnitudeLockChangeInterval() / (RAND_MAX + 1LL);
 	nScreenShakeNextUpdateTime = nTime;
 }
 
@@ -1304,8 +1309,12 @@ static int CChitin_InitInstance(CChitin* pThis)
 		const char *const sRealFilePath = p_dimmResolveFileName(sFilePath);
 		pThis->m_fFrameTimeLog = fopen(sRealFilePath, "wb");
 
-		const char *const sFirstLogLine = p_va("timestamp,render,game,path,avg\n");
-		fwrite(sFirstLogLine, strlen(sFirstLogLine), 1, pThis->m_fFrameTimeLog);
+		// Guard: fopen() fails if the path can't be resolved / written; fwrite() on nullptr would crash
+		if (pThis->m_fFrameTimeLog != nullptr)
+		{
+			const char *const sFirstLogLine = p_va("timestamp,render,game,path,avg\n");
+			fwrite(sFirstLogLine, strlen(sFirstLogLine), 1, pThis->m_fFrameTimeLog);
+		}
 	}
 
 	if (nLogFrameTimes == 2)
@@ -1416,7 +1425,11 @@ void CChitin::Override_Update()
 
 		nLastFullTickStartTime = nStartTime;
 
-		if (bUncapFPSEnabled)
+		// Only advance the logic grid for ticks that were actually due. With manual frame control (loading screens,
+		// movies) every Update() call is a forced full tick; advancing the drift-free grid on each of those pushed the
+		// next scheduled tick arbitrarily far into the future, stalling game logic once manual control ended. Forced
+		// ticks leave the grid alone, so it falls behind and is resynchronised by OnLogicTickStarted().
+		if (bUncapFPSEnabled && framePacer.IsLogicTickDue(nStartTime))
 		{
 			framePacer.OnLogicTickStarted(nStartTime, *CChitin::p_TIMER_UPDATES_PER_SECOND);
 		}
@@ -2417,8 +2430,9 @@ void CScreenWorld::Override_StartScroll(CPoint dest, short speed)
 		const int nExactDistanceX = std::abs(nExactDestX - pInfinity->m_ptCurrentPosExact.x);
 		const int nExactDistanceY = std::abs(nExactDestY - pInfinity->m_ptCurrentPosExact.y);
 		// |
-		const int nNormalTimeX = expScrollNumSteps(pInfinity->m_ptCurrentPosExact.x, nExactDestX, EXP_SCROLL_MIN_STEP, EXP_SCROLL_THRESHOLD, -speed).nStepCount * 1000000 / 30;
-		const int nNormalTimeY = expScrollNumSteps(pInfinity->m_ptCurrentPosExact.y, nExactDestY, EXP_SCROLL_MIN_STEP, EXP_SCROLL_THRESHOLD, -speed).nStepCount * 1000000 / 30;
+		// 64-bit math: more than 2147 steps (large script speeds) overflowed int, giving a negative time and an instant snap
+		const TimeType nNormalTimeX = expScrollNumSteps(pInfinity->m_ptCurrentPosExact.x, nExactDestX, EXP_SCROLL_MIN_STEP, EXP_SCROLL_THRESHOLD, -speed).nStepCount * 1000000LL / 30;
+		const TimeType nNormalTimeY = expScrollNumSteps(pInfinity->m_ptCurrentPosExact.y, nExactDestY, EXP_SCROLL_MIN_STEP, EXP_SCROLL_THRESHOLD, -speed).nStepCount * 1000000LL / 30;
 		// |
 		nRemainingScrollTime = (std::max)(nNormalTimeX, nNormalTimeY);
 		speed = -1;

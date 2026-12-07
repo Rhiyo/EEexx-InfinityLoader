@@ -272,6 +272,23 @@ int main()
 		expectRange("worst lateness stays bounded (ms)", r.maxLogicLate / 1000.0, 0, 200);
 	}
 	{
+		std::puts("Forced logic ticks (manual frame control) from 1 s to 3 s, one every 5 ms");
+		FramePacer pacer{};
+		TimeType t = 0;
+		pacer.Reset(t);
+		int ticksAfter = 0;
+		for (; t < 6 * MICROSECONDS_PER_SECOND; t += 5000)
+		{
+			const bool forced = t >= 1 * MICROSECONDS_PER_SECOND && t < 3 * MICROSECONDS_PER_SECOND;
+			if (forced || pacer.IsLogicTickDue(t))
+			{
+				pacer.OnLogicTickStarted(t, 30);
+				if (t >= 3 * MICROSECONDS_PER_SECOND) ++ticksAfter;
+			}
+		}
+		expectRange("scheduled ticks in the 3 s after forced ticks end", ticksAfter, 88, 91);
+	}
+	{
 		std::puts("Busy-wait threshold 0 means never sleep");
 		SimConfig c{}; c.options.nBusyWaitThresholdMs = 0;
 		const SimResult r = simulate(c);

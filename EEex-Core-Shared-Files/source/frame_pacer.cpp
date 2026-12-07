@@ -50,6 +50,13 @@ void FramePacer::Reset(const TimeType now)
 
 void FramePacer::OnLogicTickStarted(const TimeType startTime, const int nLogicTicksPerSecond)
 {
+	if (startTime < nNextLogicTickTime)
+	{
+		// A tick that wasn't due (forced, e.g. under manual frame control during loads) must not move the schedule:
+		// many forced ticks would otherwise push the next scheduled tick far into the future and stall logic after
+		return;
+	}
+
 	const TimeType nInterval = MICROSECONDS_PER_SECOND / (std::max)(1, nLogicTicksPerSecond);
 
 	if (startTime - nNextLogicTickTime > nInterval * MAX_LOGIC_CATCH_UP_TICKS)

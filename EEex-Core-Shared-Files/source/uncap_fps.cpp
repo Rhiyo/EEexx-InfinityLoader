@@ -1291,7 +1291,8 @@ static int CChitin_InitInstance(CChitin* pThis)
 
 	*CChitin::p_TIMER_UPDATES_PER_SECOND = p_BGGetPrivateProfileInt("Program Options", "Maximum Frame Rate", 30);
 
-	if (*CChitin::p_TIMER_UPDATES_PER_SECOND > 90)
+	// EEexx: also reject 0 and negative values, which the tick timing divides by
+	if (*CChitin::p_TIMER_UPDATES_PER_SECOND > 90 || *CChitin::p_TIMER_UPDATES_PER_SECOND < 1)
 	{
 		*CChitin::p_TIMER_UPDATES_PER_SECOND = 30;
 	}
@@ -2825,6 +2826,12 @@ static void zoomOutToLocalMap(TimeType nCurrentTime, bool bOverwriteOriginal, bo
 
 	const int nViewPortWidth = pViewPort->right - pViewPort->left;
 	const int nViewPortHeight = pViewPort->bottom - pViewPort->top;
+
+	// EEexx: with no usable viewport (e.g. minimised) the divisions below give an infinite or negative zoom
+	if (nViewPortWidth <= 0 || nViewPortHeight - nAreaMapBackgroundHeight * pInfinity->m_fZoom <= 0)
+	{
+		return;
+	}
 
 	const float fViewPortWidthPercentOfArea = static_cast<short>(pInfinity->nAreaX) / static_cast<float>(nViewPortWidth);
 	const float fViewPortHeightPercentOfArea = static_cast<short>(pInfinity->nAreaY) / (nViewPortHeight - nAreaMapBackgroundHeight * pInfinity->m_fZoom);

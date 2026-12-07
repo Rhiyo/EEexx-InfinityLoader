@@ -111,7 +111,10 @@ int lightUserDataToPointerLua(lua_State* L) {
 int memsetUserDataLua(lua_State* L) {
 	castLuaIntArg(2, int, Int, val)
 	castLuaIntArg(3, size_t, SizeT, size)
-	memset(tolua_tousertype(L, 1, 0), val, size);
+	void *const ptr = tolua_tousertype(L, 1, 0);
+	if (ptr != nullptr) { // EEexx: nil userdata would memset address 0
+		memset(ptr, val, size);
+	}
 	return 0;
 }
 

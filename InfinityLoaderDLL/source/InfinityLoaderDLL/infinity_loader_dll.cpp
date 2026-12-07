@@ -805,17 +805,14 @@ static int read8Lua(lua_State* L) {
 static int readLStringLua(lua_State* L) {
 	const char *const data { reinterpret_cast<char*>(lua_tointeger(L, 1)) };
 	castLuaIntArg(2, size_t, SizeT, length)
-	char *const localCopy { reinterpret_cast<char*>(alloca(length + 1)) };
-	size_t i { 0 };
-	for (; i < length; ++i) {
-		const char readVal { data[i] };
-		if (readVal == '\0') {
-			break;
-		}
-		localCopy[i] = readVal;
+	// EEexx: a null pointer gives "" instead of crashing, and the copy is on the heap and only as long as the
+	// string, instead of alloca(length + 1), which overflowed the stack for a large or negative length (EEex#100)
+	if (data == nullptr) {
+		lua_pushstring(L, "");
+		return 1;
 	}
-	localCopy[i] = '\0';
-	lua_pushstring(L, localCopy);
+	const std::string localCopy(data, strnlen(data, length));
+	lua_pushstring(L, localCopy.c_str());
 	return 1;
 }
 

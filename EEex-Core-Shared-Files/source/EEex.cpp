@@ -1486,7 +1486,7 @@ static void adjustFakeAttackRoll(
 			{
 				const CString *const sTargetDexterityACBonus = pGame->m_ruleTables.m_tDexterityMod.GetAt(2, target->GetActiveStats()->m_nDEX);
 
-				int nTargetDexterityACBonus;
+				int nTargetDexterityACBonus = 0; // EEexx: stays 0 if the table cell isn't a number
 				sscanf(sTargetDexterityACBonus->m_pchData, "%d", &nTargetDexterityACBonus);
 
 				*nTHAC0VsACDiffOut += nTargetDexterityACBonus; // TODO: No feedback

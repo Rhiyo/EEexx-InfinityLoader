@@ -1,3 +1,14 @@
+# Infinity Loader (EEexx fork)
+
+This is the C++ side of [EEexx](https://github.com/Rhiyo/EEexx), a fork of EEex v1.3.1 (version v1.3.1x). It adds a
+`version.dll` so the game starts with EEex from Steam's Play button, rewrites the uncapped-FPS frame pacing, merges
+open upstream fixes (including opcode 233) and fixes a number of crashes and Lua stack leaks. The full list is in the
+[EEexx README](https://github.com/Rhiyo/EEexx#what-eeexx-changes-over-eeex-v131).
+
+The upstream README follows.
+
+---
+
 # Infinity Loader
 
 <b class="Bold">Please note: This repository is NOT intended to be used for installing EEex; the correct InfinityLoader version is bundled with EEex and will be automatically installed by setup-EEex.exe.</b>
